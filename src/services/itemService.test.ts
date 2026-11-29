@@ -132,6 +132,24 @@ describe("itemService", () => {
     )
   })
 
+  it("loads transfer relationships in bounded batches", async () => {
+    mockRows([
+      {
+        transfer_id: "transfer-1",
+        source_item_id: "source-1",
+        offset_item_id: "offset-1",
+        target_item_id: "target-1",
+        is_root: true,
+      },
+    ])
+    const itemIds = Array.from({ length: 21 }, (_, index) => `item-${index}`)
+
+    await expect(getExpenseItemTransferPairs(itemIds)).resolves.toHaveLength(1)
+    expect(query.or).toHaveBeenCalledTimes(2)
+    expect(query.or.mock.calls[0][0]).toContain("item-19")
+    expect(query.or.mock.calls[1][0]).toContain("item-20")
+  })
+
   it("reads items of a list and maps them to camelCase", async () => {
     mockRows([
       {

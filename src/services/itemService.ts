@@ -398,26 +398,48 @@ export async function getExpenseItemTransferPairs(
     return []
   }
 
-  const idFilter = uniqueIds.join(",")
-  const { data, error } = await getSupabaseClient()
-    .from("expense_item_transfer_pairs")
-    .select(
-      "transfer_id, source_item_id, offset_item_id, target_item_id, is_root"
-    )
-    .or(
-      `source_item_id.in.(${idFilter}),offset_item_id.in.(${idFilter}),target_item_id.in.(${idFilter})`
-    )
-
-  if (error) {
-    throw error
-  }
-  if (!Array.isArray(data) || !data.every(isRecord)) {
-    throw new Error(
-      "Supabase hat Übertragungsverknüpfungen in einem unerwarteten Format geliefert."
-    )
+  const batchSize = 20
+  const batches: string[][] = []
+  for (let index = 0; index < uniqueIds.length; index += batchSize) {
+    batches.push(uniqueIds.slice(index, index + batchSize))
   }
 
-  return data.map((record) => {
+  const records: Record<string, unknown>[] = []
+  for (const batch of batches) {
+    const idFilter = batch.join(",")
+    const { data, error } = await getSupabaseClient()
+      .from("expense_item_transfer_pairs")
+      .select(
+        "transfer_id, source_item_id, offset_item_id, target_item_id, is_root"
+      )
+      .or(
+        `source_item_id.in.(${idFilter}),offset_item_id.in.(${idFilter}),target_item_id.in.(${idFilter})`
+      )
+
+    if (error) {
+      throw error
+    }
+    if (!Array.isArray(data) || !data.every(isRecord)) {
+      throw new Error(
+        "Supabase hat Übertragungsverknüpfungen in einem unerwarteten Format geliefert."
+      )
+    }
+    records.push(...data)
+  }
+
+  const uniqueRecords = new Map<string, Record<string, unknown>>()
+  for (const record of records) {
+    const key = [
+      record.transfer_id,
+      record.source_item_id,
+      record.offset_item_id,
+      record.target_item_id,
+      record.is_root,
+    ].join("|")
+    uniqueRecords.set(key, record)
+  }
+
+  return [...uniqueRecords.values()].map((record) => {
     if (typeof record.is_root !== "boolean") {
       throw new Error(
         'Der Wert "is_root" in der Übertragungsantwort ist ungültig.'
