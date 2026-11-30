@@ -96,6 +96,16 @@ export function getActionErrorMessage(error: unknown) {
 
   const normalizedMessage = message.toLowerCase()
   if (
+    normalizedMessage.includes("edge function returned a non-2xx status code")
+  ) {
+    if (/^bon .+ wurde angelegt, aber/i.test(message)) {
+      return "Der Bon wurde bereits angelegt, aber die Belegverarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Ausgabenliste, bevor du erneut scannst."
+    }
+
+    return "Das Kontingent für die automatische Belegerkennung ist aktuell ausgeschöpft. Bitte warte einige Minuten, bevor du es erneut versuchst."
+  }
+
+  if (
     normalizedMessage.includes("transfer") &&
     (normalizedMessage.includes("permission") ||
       normalizedMessage.includes("allowed"))
@@ -117,8 +127,7 @@ export function getActionErrorMessage(error: unknown) {
   }
   if (
     normalizedMessage.includes("list") &&
-    (normalizedMessage.includes("open") ||
-      normalizedMessage.includes("closed"))
+    (normalizedMessage.includes("open") || normalizedMessage.includes("closed"))
   ) {
     return "Übertragen ist nur zwischen offenen Listen möglich."
   }

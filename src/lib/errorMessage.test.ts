@@ -26,6 +26,28 @@ describe("getActionErrorMessage", () => {
     ).toBe("Die Unterpositionen übersteigen die Bon-Summe.")
   })
 
+  it("übersetzt technische Fehler der Belegverarbeitung", () => {
+    expect(
+      getActionErrorMessage(
+        new Error("Edge Function returned a non-2xx status code")
+      )
+    ).toBe(
+      "Das Kontingent für die automatische Belegerkennung ist aktuell ausgeschöpft. Bitte warte einige Minuten, bevor du es erneut versuchst."
+    )
+  })
+
+  it("weist auf einen unvollständigen Vorgang hin, wenn der Bon bereits angelegt wurde", () => {
+    expect(
+      getActionErrorMessage(
+        new Error(
+          "Bon abc wurde angelegt, aber der Vorgang wurde nicht vollständig abgeschlossen: Edge Function returned a non-2xx status code"
+        )
+      )
+    ).toBe(
+      "Der Bon wurde bereits angelegt, aber die Belegverarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Ausgabenliste, bevor du erneut scannst."
+    )
+  })
+
   it("übersetzt typische Fehler bei Übertragungen", () => {
     expect(
       getActionErrorMessage(
@@ -33,7 +55,9 @@ describe("getActionErrorMessage", () => {
       )
     ).toBe("Übertragen ist nur zwischen offenen Listen möglich.")
     expect(
-      getActionErrorMessage(new Error("This item has already been transferred."))
+      getActionErrorMessage(
+        new Error("This item has already been transferred.")
+      )
     ).toBe("Diese Position wurde bereits übertragen.")
     expect(
       getActionErrorMessage(new Error("Receipt is not fully itemized."))
