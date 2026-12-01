@@ -70,7 +70,6 @@ const databaseMessages: Record<string, string> = {
     "Die Prozentanteile müssen zusammen genau 100 % ergeben.",
   "Fixed split amounts cannot exceed the item amount.":
     "Die festen Beträge dürfen den Positionsbetrag nicht überschreiten.",
-  "The expense list does not exist.": "Die Ausgabenliste gibt es nicht mehr.",
   "The item does not exist.": "Die Position gibt es nicht mehr.",
   "You are not allowed to mark this expense list as paid.":
     "Du darfst diese Ausgabenliste nicht als bezahlt markieren.",

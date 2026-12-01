@@ -1569,7 +1569,11 @@ describe("ExpenseListDetail", () => {
 
     // Scan abschließen
     await act(async () => {
-      resolveScan({ receiptId: "receipt-1", needsReview: false })
+      resolveScan({
+        receiptId: "receipt-1",
+        status: "completed_ai",
+        needsReview: false,
+      })
     })
     expect(screen.queryByText("Wird gescannt...")).toBeNull()
     expect(
