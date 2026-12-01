@@ -1,3 +1,4 @@
+import "@/lib/consoleLogDev"
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react"
 import { SlidersHorizontal } from "lucide-react"
 import {
@@ -20,6 +21,7 @@ import {
 } from "@/components/contexts/ExpenseListContext"
 import { ExpenseListStatusBadge } from "@/components/ExpenseListStatusBadge"
 import { ReceiptPreview } from "./ReceiptPreview"
+import { ReceiptProcessingCard } from "./ReceiptProcessingCard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -40,6 +42,7 @@ import {
   type ItemNode,
 } from "@/lib/itemHierarchy"
 import { SettlementSection } from "./components/SettlementSection"
+import { isOpenReceipt } from "@/lib/receiptProcessing"
 import { calculateNextPeriodDate } from "@/lib/recurringSchedule"
 import type {
   ExpenseItem,
@@ -48,6 +51,7 @@ import type {
   ExpenseList,
   Group,
 } from "@/types/group"
+import type { ParsedReceipt } from "@/services/itemService"
 import {
   createExpenseListPdf,
   type ExpenseListPdfSort,
@@ -89,8 +93,8 @@ export function germanToIsoDateTime(text: string) {
     /^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+(\d{1,2}):(\d{1,2}))?$/.exec(
       text.trim()
     )
-  console.log("######## germanToIsoDateTime ############")
-  console.log(text)
+  consoleLogDev("######## germanToIsoDateTime ############")
+  consoleLogDev(text)
   if (!match) {
     return null
   }
@@ -113,7 +117,7 @@ export function germanToIsoDateTime(text: string) {
   ) {
     return null
   }
-  console.log(date)
+  consoleLogDev(date)
   return date.toISOString()
 }
 
@@ -259,6 +263,9 @@ export function ExpenseListDetail({
   const [scanWarningMessage, setScanWarningMessage] = useState<string | null>(
     null
   )
+  const [receiptProposals, setReceiptProposals] = useState<
+    Record<string, ParsedReceipt>
+  >({})
   const [deletingItem, setDeletingItem] = useState<ExpenseItem | null>(null)
   const [isConvertDialogOpen, setIsConvertDialogOpen] = useState(false)
   const [isScanning, setIsScanning] = useState(false)
@@ -392,6 +399,7 @@ export function ExpenseListDetail({
     Boolean(result?.access?.canEdit) &&
     list.status === "open" &&
     !group.archivedAt
+  const canManageReceipts = canAddItem || canEditItems
   const [deleteMode, setDeleteMode] = useState(false)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const canDeleteItems =
@@ -428,6 +436,7 @@ export function ExpenseListDetail({
   ])
 
   const totalCents = sumTopLevelCents(nodes)
+  const hasCompletedItems = nodes.some((node) => !isOpenReceipt(node.item))
 
   const parentsWithCommentedChildren = new Set(
     items.flatMap((item) =>
@@ -436,16 +445,23 @@ export function ExpenseListDetail({
   )
 
   function renderItemRow(item: ExpenseItem) {
-    const splitHint = getSplitHint(
-      result?.rules?.[item.id] ?? groupDefaultSplitRule,
-      result?.access?.currentMemberId ?? null,
-      memberNames
-    )
+    const isOpenReceiptItem = isOpenReceipt(item)
+    const splitHint = isOpenReceiptItem
+      ? null
+      : getSplitHint(
+          result?.rules?.[item.id] ?? groupDefaultSplitRule,
+          result?.access?.currentMemberId ?? null,
+          memberNames
+        )
     const payerName =
-      (item.isReceipt && item.isPayerAllocation) || !item.paidByMemberId
+      isOpenReceiptItem
+        ? "Noch nicht festgelegt"
+        : (item.isReceipt && item.isPayerAllocation) || !item.paidByMemberId
         ? "Aufgeteilt"
         : (memberNames.get(item.paidByMemberId) ?? "Unbekannt")
-    const amount = formatCents(item.amountCents)
+    const amount = isOpenReceiptItem
+      ? "Betrag offen"
+      : formatCents(item.amountCents)
     const isGeneratedAllocation = Boolean(
       item.isPayerAllocation && !item.isReceipt
     )
@@ -462,7 +478,11 @@ export function ExpenseListDetail({
           canDeleteItems && deleteMode ? "pr-10" : ""
         }`}
         onClick={() => {
-          if (!isGeneratedAllocation && !isTransferLocked) {
+          if (
+            !isOpenReceiptItem &&
+            !isGeneratedAllocation &&
+            !isTransferLocked
+          ) {
             openDialog(item)
           }
         }}
@@ -470,7 +490,9 @@ export function ExpenseListDetail({
         <div className="min-w-0">
           <Button
             className="h-auto max-w-full justify-start p-0 text-left font-medium break-words whitespace-normal hover:bg-transparent"
-            disabled={isGeneratedAllocation || isTransferLocked}
+            disabled={
+              isOpenReceiptItem || isGeneratedAllocation || isTransferLocked
+            }
             onClick={(event) => {
               event.stopPropagation()
               void openDialog(item)
@@ -544,7 +566,10 @@ export function ExpenseListDetail({
               </p>
             )}
           </div>
-          {canEditItems && !isGeneratedAllocation && !isTransferLocked && (
+          {canEditItems &&
+            !isOpenReceiptItem &&
+            !isGeneratedAllocation &&
+            !isTransferLocked && (
             <Button
               aria-label={`Position bearbeiten: ${item.name}`}
               className="size-8 p-0 text-muted-foreground"
@@ -636,22 +661,29 @@ export function ExpenseListDetail({
     const file = event.target.files?.[0]
     if (!file) return
 
-    const memberId = result?.access?.currentMemberId ?? members[0]?.id ?? ""
-
-    if (!memberId) {
-      console.error("Kein Mitglied für den Bon gefunden.")
-      return
-    }
-
     try {
       setIsScanning(true)
-      const scanResult = await uploadAndProcessReceipt(list.id, file, memberId)
+      const scanResult = await uploadAndProcessReceipt(list.id, file)
 
-      if (scanResult.needsReview && scanResult.warning) {
-        // Bon wurde angelegt, aber Summen weichen ab -> Nutzer muss prüfen
-        setScanWarningMessage(scanResult.warning)
+      const proposal = scanResult.proposal
+      if (scanResult.needsReview && proposal) {
+        setReceiptProposals((current) => ({
+          ...current,
+          [scanResult.receiptId]: proposal,
+        }))
+      }
+
+      if (scanResult.status === "completed_ai") {
+        setSuccessMessage(
+          scanResult.warning
+            ? `Bon gespeichert. Hinweis: ${scanResult.warning}`
+            : "Der Bon wurde erfolgreich gescannt und angelegt."
+        )
+      } else if (scanResult.warning || scanResult.needsReview) {
+        setScanWarningMessage(
+          scanResult.warning ?? "Bitte prüfe den Bon und gib den Betrag ein."
+        )
       } else {
-        // Alles passend angelegt
         setSuccessMessage("Der Bon wurde erfolgreich gescannt und angelegt.")
       }
 
@@ -659,6 +691,7 @@ export function ExpenseListDetail({
     } catch (err) {
       console.error("Fehler beim Scannen des Bons:", err)
       setScanWarningMessage(getActionErrorMessage(err))
+      setReloadNumber((current) => current + 1)
     } finally {
       setIsScanning(false)
       event.target.value = ""
@@ -929,7 +962,7 @@ export function ExpenseListDetail({
                     : `Übertrag ${recentTransfer.result.transferId} wurde gespeichert.`}
                 </p>
               )}
-              {items.length > 0 && (
+              {hasCompletedItems && (
                 <p className="text-sm text-muted-foreground">
                   <span className="font-semibold text-foreground">
                     {formatCents(totalCents)}
@@ -960,7 +993,7 @@ export function ExpenseListDetail({
                     ref={receiptInputRef}
                     type="file"
                     id="receipt-scan-input"
-                    accept="image/png, image/jpeg, application/pdf"
+                    accept="image/png, image/jpeg, image/webp"
                     capture="environment"
                     className="hidden"
                     disabled={isScanning}
@@ -1094,7 +1127,31 @@ export function ExpenseListDetail({
                 return (
                   <li key={item.id}>
                     {renderItemRow(item)}
-                    {item.isReceipt && (
+                    {(isOpenReceipt(item) ||
+                      item.processingStatus === "completed_manual") && (
+                      <ReceiptProcessingCard
+                        canManage={canManageReceipts}
+                        canUpload={canAddItem}
+                        item={item}
+                        listId={list.id}
+                        onProposalChange={(proposal) =>
+                          setReceiptProposals((current) => {
+                            const next = { ...current }
+                            if (proposal) {
+                              next[item.id] = proposal
+                            } else {
+                              delete next[item.id]
+                            }
+                            return next
+                          })
+                        }
+                        proposal={receiptProposals[item.id] ?? null}
+                        onUpdated={() =>
+                          setReloadNumber((current) => current + 1)
+                        }
+                      />
+                    )}
+                    {item.isReceipt && !isOpenReceipt(item) && (
                       <div className="pb-3">
                         <Button
                           aria-expanded={isExpanded}
@@ -1122,9 +1179,17 @@ export function ExpenseListDetail({
                               ? "Unterposition"
                               : "Unterpositionen"}
                             {" · "}
-                            {node.remainderCents < 0
-                              ? `${formatCents(-node.remainderCents)} über der Bon-Summe`
-                              : `Rest ${formatCents(node.remainderCents)}`}
+                            <span
+                              className={
+                                node.remainderCents < 0
+                                  ? "font-medium text-danger-text"
+                                  : ""
+                              }
+                            >
+                              {node.remainderCents < 0
+                                ? `${formatCents(-node.remainderCents)} über der Bon-Summe`
+                                : `Rest ${formatCents(node.remainderCents)}`}
+                            </span>
                           </span>
                           {isExpanded ? (
                             <ChevronUp aria-hidden="true" className="size-4" />

@@ -17,12 +17,18 @@ import {
   getExpenseListMemberNames as getExpenseListMemberNamesRecord,
   getExpenseListSplitRules as getExpenseListSplitRulesRecord,
   getReceiptImage as getReceiptImageRecord,
+  completeReceiptManually as completeReceiptManuallyRecord,
+  completeReceiptWithAiProposal as completeReceiptWithAiProposalRecord,
+  retryReceiptProcessing as retryReceiptProcessingRecord,
   transferExpenseItemToList as transferExpenseItemToListRecord,
   updateExpenseItem as updateExpenseItemRecord,
+  uploadReceiptForExistingItem as uploadReceiptForExistingItemRecord,
   uploadAndProcessReceipt as uploadAndProcessReceiptRecord,
   type ExpenseItemInput,
   type ExpenseItemTransferTarget,
+  type ParsedReceipt,
   type ReceiptImageResult,
+  type ReceiptProcessingResult,
   type UploadAndProcessReceiptResult,
 } from "@/services/itemService"
 import {
@@ -99,9 +105,25 @@ interface ExpenseListContextValue {
   ) => Promise<ExpenseItemTransferPair[]>
   uploadAndProcessReceipt: (
     listId: string,
-    file: File,
-    currentMemberId: string
+    file: File
   ) => Promise<UploadAndProcessReceiptResult>
+  uploadReceiptForExistingItem: (
+    listId: string,
+    receiptId: string,
+    file: File
+  ) => Promise<void>
+  retryReceiptProcessing: (
+    receiptId: string,
+    previewOnly?: boolean
+  ) => Promise<ReceiptProcessingResult>
+  completeReceiptManually: (
+    receiptId: string,
+    amountCents: number
+  ) => Promise<void>
+  completeReceiptWithAiProposal: (
+    receiptId: string,
+    proposal: ParsedReceipt
+  ) => Promise<void>
   deleteExpenseItem: (itemId: string) => Promise<void>
   getExpenseItemSplitRule: (itemId: string) => Promise<ExpenseSplitRule>
   getExpenseListSplitRules: (
@@ -248,8 +270,32 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
   )
 
   const uploadAndProcessReceipt = useCallback(
-    (listId: string, file: File, currentMemberId: string) =>
-      uploadAndProcessReceiptRecord(listId, file, currentMemberId),
+    (listId: string, file: File) =>
+      uploadAndProcessReceiptRecord(listId, file),
+    []
+  )
+
+  const uploadReceiptForExistingItem = useCallback(
+    (listId: string, receiptId: string, file: File) =>
+      uploadReceiptForExistingItemRecord(listId, receiptId, file),
+    []
+  )
+
+  const retryReceiptProcessing = useCallback(
+    (receiptId: string, previewOnly = false) =>
+      retryReceiptProcessingRecord(receiptId, previewOnly),
+    []
+  )
+
+  const completeReceiptManually = useCallback(
+    (receiptId: string, amountCents: number) =>
+      completeReceiptManuallyRecord(receiptId, amountCents),
+    []
+  )
+
+  const completeReceiptWithAiProposal = useCallback(
+    (receiptId: string, proposal: ParsedReceipt) =>
+      completeReceiptWithAiProposalRecord(receiptId, proposal),
     []
   )
 
@@ -328,6 +374,10 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       transferExpenseItemToList,
       getExpenseItemTransferPairs,
       uploadAndProcessReceipt,
+      uploadReceiptForExistingItem,
+      retryReceiptProcessing,
+      completeReceiptManually,
+      completeReceiptWithAiProposal,
       deleteExpenseItem,
       getExpenseItemSplitRule,
       getExpenseListSplitRules,
@@ -350,6 +400,10 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       transferExpenseItemToList,
       getExpenseItemTransferPairs,
       uploadAndProcessReceipt,
+      uploadReceiptForExistingItem,
+      retryReceiptProcessing,
+      completeReceiptManually,
+      completeReceiptWithAiProposal,
       deleteExpenseItem,
       getExpenseItemSplitRule,
       getExpenseListSplitRules,

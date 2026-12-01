@@ -1,3 +1,4 @@
+import "@/lib/consoleLogDev"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
   parseExpenseSplitRule,
@@ -114,7 +115,7 @@ export async function saveMyGroupOrder(groupIds: string[]) {
 }
 
 export async function getMyContacts(): Promise<PersonalContact[]> {
-  console.log("getMyContact")
+  consoleLogDev("getMyContact")
 
   const { data, error } = await getSupabaseClient()
     .from("personal_contacts")
@@ -136,7 +137,7 @@ export async function createPersonalContact(
   displayName: string,
   email?: string | null
 ): Promise<void> {
-  console.log("createPersonalContact")
+  consoleLogDev("createPersonalContact")
   const normalizedEmail = email?.trim().toLowerCase() || null
 
   const { error } = await getSupabaseClient().from("personal_contacts").insert({
@@ -153,7 +154,7 @@ export async function addGroupMember(
   groupId: string,
   contactId: string
 ): Promise<void> {
-  console.log("addGroupMember")
+  consoleLogDev("addGroupMember")
   const { error } = await getSupabaseClient().rpc("add_group_member", {
     p_group_id: groupId,
     p_contact_id: contactId,
@@ -347,7 +348,6 @@ function readMembershipStatus(
   row: Record<string, unknown>,
   key: string
 ): GroupMember["membershipStatus"] {
-  //console.log("readMembershipStatus", row, key)
   const value = readString(row, key)
   if (
     value !== "active" &&

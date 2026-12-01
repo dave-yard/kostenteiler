@@ -1,4 +1,5 @@
 import type { ExpenseItem } from "@/types/group"
+import { isOpenReceipt } from "@/lib/receiptProcessing"
 import { isoToGermanDateTime } from "@/pages/ExpenseListDetail/ExpenseListDetail"
 
 export interface ItemNode {
@@ -44,12 +45,20 @@ export function buildItemNodes(items: ExpenseItem[]): ItemNode[] {
 }
 
 export function sumTopLevelCents(nodes: ItemNode[]) {
-  return nodes.reduce((sum, node) => sum + node.item.amountCents, 0)
+  return nodes.reduce(
+    (sum, node) =>
+      sum + (isOpenReceipt(node.item) ? 0 : node.item.amountCents),
+    0
+  )
 }
 
 // Automatische Zahler-Ausgleichspositionen bleiben für die Saldenberechnung erhalten.
 export function toSettlementItems(nodes: ItemNode[]) {
   return nodes.flatMap((node) => {
+    if (isOpenReceipt(node.item)) {
+      return []
+    }
+
     if (!node.item.isReceipt) {
       return [node.item]
     }

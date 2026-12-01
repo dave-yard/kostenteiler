@@ -6,6 +6,7 @@ import {
 } from "./itemHierarchy"
 import { formatCents } from "./money"
 import { calculateSettlement } from "./settlement"
+import { isOpenReceipt } from "./receiptProcessing"
 import type { ExpenseList, Group, GroupMember } from "@/types/group"
 
 export type ExpenseListPdfSort = "date" | "alphabetical"
@@ -102,7 +103,9 @@ export function buildExpenseListPdfRows({
   sort,
 }: BuildExpenseListPdfRowsOptions): ExpenseListPdfRow[] {
   const memberIds = members.map((member) => member.id)
-  const mainRows = nodes.map((node) => {
+  const mainRows = nodes
+    .filter((node) => !isOpenReceipt(node.item))
+    .map((node) => {
     const { item, remainderCents } = node
     const visibleChildren = node.children
     const sharesByMemberId = new Map(memberIds.map((memberId) => [memberId, 0]))
@@ -139,7 +142,7 @@ export function buildExpenseListPdfRows({
               memberIds.map((memberId) => [memberId, 0])
             ),
             includeInTotals: false,
-          })
+            })
           continue
         }
         addItemShares(

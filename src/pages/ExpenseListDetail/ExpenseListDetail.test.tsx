@@ -59,6 +59,7 @@ const items: ExpenseItem[] = [
     paidByMemberId: "m1",
     isPayerAllocation: false,
     isReceipt: false,
+    processingStatus: "completed",
     parentItemId: null,
     comment: null,
     item_date: "2026-01-03",
@@ -72,6 +73,7 @@ const items: ExpenseItem[] = [
     paidByMemberId: "m2",
     isPayerAllocation: false,
     isReceipt: false,
+    processingStatus: "completed",
     parentItemId: null,
     comment: null,
     item_date: "2026-01-03",
@@ -230,6 +232,7 @@ describe("ExpenseListDetail", () => {
     const toggle = await screen.findByRole("button", {
       name: /Ben bekommt am meisten zurück: 3,75\s€/,
     })
+
     expect(toggle.getAttribute("aria-expanded")).toBe("false")
     expect(screen.queryByRole("button", { name: "Abschluss" })).toBeNull()
 
@@ -251,6 +254,181 @@ describe("ExpenseListDetail", () => {
     expect(onListChange).toHaveBeenCalledWith(
       expect.objectContaining({ id: "l1", status: "completed" })
     )
+  })
+
+  it("zeigt offene Bons und verhindert den Listenabschluss", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue([
+      {
+        id: "receipt-1",
+        listId: "l1",
+        name: "Bon",
+        amountCents: 0,
+        paidByMemberId: "m1",
+        isPayerAllocation: false,
+        isReceipt: true,
+        processingStatus: "needs_review",
+        parentItemId: null,
+        comment: null,
+        item_date: "2026-01-03",
+        createdAt: "2026-01-03T10:00:00Z",
+      },
+    ])
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    expect(await screen.findByText("Betrag muss geprüft werden")).toBeTruthy()
+    expect(screen.getByText("Betrag offen")).toBeTruthy()
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Liste kann erst abgeschlossen werden"
+    )
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "Abrechnung nach Bonverarbeitung verfügbar",
+      })
+    )
+    expect(
+      (screen.getByRole("button", { name: "Abschluss" }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true)
+    expect(completeExpenseList).not.toHaveBeenCalled()
+  })
+
+  it("zeigt das gespeicherte Belegbild auch nach erfolgreicher KI-Verarbeitung", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue([
+      {
+        id: "receipt-ai",
+        listId: "l1",
+        name: "Supermarkt",
+        amountCents: 2450,
+        paidByMemberId: "m1",
+        isPayerAllocation: false,
+        isReceipt: true,
+        processingStatus: "completed_ai",
+        parentItemId: null,
+        comment: null,
+        item_date: "2026-01-03",
+        createdAt: "2026-01-03T10:00:00Z",
+      },
+      {
+        id: "receipt-ai-child",
+        listId: "l1",
+        name: "Milch",
+        amountCents: 500,
+        paidByMemberId: "m1",
+        isPayerAllocation: false,
+        isReceipt: false,
+        processingStatus: "completed",
+        parentItemId: "receipt-ai",
+        comment: null,
+        item_date: "2026-01-03",
+        createdAt: "2026-01-03T10:01:00Z",
+      },
+    ])
+    getReceiptImage.mockResolvedValue({
+      url: "https://example.com/receipt.jpg",
+      isPdf: false,
+    })
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Unterpositionen von Supermarkt anzeigen",
+      })
+    )
+    expect(
+      screen.queryByRole("region", {
+        name: "Belegstatus für Supermarkt",
+      })
+    ).toBeNull()
+    expect(screen.queryByText("Automatisch erfasst")).toBeNull()
+    const childName = await screen.findByText("Milch")
+    const receiptImage = await screen.findByAltText("Beleg")
+    expect(
+      childName.compareDocumentPosition(receiptImage) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    const responsiveLayout = receiptImage.closest<HTMLElement>(
+      '[class~="lg:flex-row"]'
+    )
+    expect(responsiveLayout?.classList.contains("flex-col")).toBe(true)
+    expect(getReceiptImage).toHaveBeenCalledWith("receipt-ai")
+    expect(getReceiptImage).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText("Betrag manuell eingeben")).toBeNull()
+  })
+
+  it("erlaubt manuelle Betragseingabe und erneuten KI-Versuch nach Fehler", async () => {
+    getExpenseItems.mockResolvedValue([
+      {
+        id: "receipt-retry",
+        listId: "l1",
+        name: "Bon",
+        amountCents: 0,
+        paidByMemberId: "m1",
+        isPayerAllocation: false,
+        isReceipt: true,
+        processingStatus: "retry_required",
+        parentItemId: null,
+        comment: null,
+        item_date: "2026-01-03",
+        createdAt: "2026-01-03T10:00:00Z",
+      },
+    ])
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    expect(await screen.findByText("Verarbeitung fehlgeschlagen")).toBeTruthy()
+    const retryButton = screen.getByRole("button", {
+      name: "Erneut versuchen",
+    })
+    const retryNote = screen.getByText(/Der gespeicherte Beleg bleibt erhalten/)
+    const manualEntry = screen.getByText("Betrag manuell eingeben")
+    expect(
+      retryButton.compareDocumentPosition(retryNote) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      retryNote.compareDocumentPosition(manualEntry) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
+
+  it("wendet den Cooldown auch auf den KI-Vorschlag nach manueller Erfassung an", async () => {
+    const retryStartedAt = new Date(Date.now() - 160_000).toISOString()
+    getExpenseItems.mockResolvedValue([
+    {
+      id: "receipt-manual",
+      listId: "l1",
+      name: "Bon",
+      amountCents: 1250,
+      paidByMemberId: "m1",
+      isPayerAllocation: false,
+      isReceipt: true,
+      processingStatus: "completed_manual",
+      parentItemId: null,
+      comment: null,
+      item_date: "2026-01-03",
+      createdAt: "2026-01-03T10:00:00Z",
+      updatedAt: new Date().toISOString(),
+      receiptRetryStartedAt: retryStartedAt,
+    },
+    ])
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    const proposalButton = await screen.findByRole("button", {
+    name: "KI-Vorschlag prüfen",
+    })
+    expect((proposalButton as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByText("Betrag manuell eingeben")).toBeNull()
+    expect(
+    await screen.findByText(
+      /Ein neuer KI-Vorschlag ist in 0 Min\. \d{2} Sek\. möglich/
+    )
+    ).toBeTruthy()
   })
 
   it("zeigt den Abschluss-Button ohne Berechtigung nicht", async () => {
@@ -382,6 +560,7 @@ describe("ExpenseListDetail", () => {
         paidByMemberId: "m1",
         isPayerAllocation: false,
         isReceipt: false,
+        processingStatus: "completed",
         parentItemId: null,
         comment: null,
         item_date: "2026-01-01",
@@ -395,6 +574,7 @@ describe("ExpenseListDetail", () => {
         paidByMemberId: "m2",
         isPayerAllocation: false,
         isReceipt: false,
+        processingStatus: "completed",
         parentItemId: null,
         comment: null,
         item_date: "2026-01-04",
@@ -441,6 +621,7 @@ describe("ExpenseListDetail", () => {
       paidByMemberId: "m1",
       isPayerAllocation: false,
       isReceipt: true,
+      processingStatus: "completed",
       parentItemId: null,
       comment: null,
       item_date: "2026-01-03T00:00:00.000Z",
@@ -454,6 +635,7 @@ describe("ExpenseListDetail", () => {
       paidByMemberId: "m1",
       isPayerAllocation: false,
       isReceipt: false,
+      processingStatus: "completed",
       parentItemId: "bon1",
       comment: null,
       item_date: "2026-01-03T00:00:00.000Z",
@@ -467,6 +649,7 @@ describe("ExpenseListDetail", () => {
       paidByMemberId: "m1",
       isPayerAllocation: false,
       isReceipt: false,
+      processingStatus: "completed",
       parentItemId: "bon1",
       comment: null,
       item_date: "2026-01-03T03:00:00.000Z",
@@ -603,8 +786,8 @@ describe("ExpenseListDetail", () => {
       parentItemId: null,
       item_date: expect.any(String),
     })
-    const savedItemDate = vi.mocked(createExpenseItem).mock.calls[0][1]
-      .item_date
+    const savedItemDate =
+      vi.mocked(createExpenseItem).mock.calls[0][1].item_date
     expect(savedItemDate).not.toBeNull()
     expect(
       Math.abs(new Date(savedItemDate!).getTime() - beforeOpening)
@@ -883,6 +1066,9 @@ describe("ExpenseListDetail", () => {
     expect(warning.textContent).toContain(
       "Die Unterpositionen übersteigen die Bon-Summe um"
     )
+    expect(
+      screen.getByText(/über der Bon-Summe/).className
+    ).toContain("text-danger-text")
     expect(screen.queryByText("Milch")).toBeNull()
   })
 
@@ -1025,12 +1211,11 @@ describe("ExpenseListDetail", () => {
     expect(
       await screen.findByRole("combobox", { name: "Offene Zielliste" })
     ).toBeTruthy()
-    expect(
-      screen.queryByText("Neue offene Einmalliste erstellen")
-    ).toBeNull()
-    expect(
-      screen.getByRole("button", { name: "Übertragen" })
-    ).toHaveProperty("disabled", true)
+    expect(screen.queryByText("Neue offene Einmalliste erstellen")).toBeNull()
+    expect(screen.getByRole("button", { name: "Übertragen" })).toHaveProperty(
+      "disabled",
+      true
+    )
   })
 
   it("sperrt Bearbeitung und Löschen für bereits übertragene Wurzeln", async () => {
@@ -1201,9 +1386,7 @@ describe("ExpenseListDetail", () => {
     )
 
     const breadRow = screen.getByText("Eiweißbrot").closest("li")
-    const conditionerRow = screen
-      .getByText("Nat.SpülungMandel")
-      .closest("li")
+    const conditionerRow = screen.getByText("Nat.SpülungMandel").closest("li")
     expect(breadRow?.textContent).toContain("Bezahlt von Anna")
     expect(conditionerRow?.textContent).toContain("Bezahlt von Ben")
     expect(screen.getByText("Ausgleich Zahlung 1")).toBeTruthy()
@@ -1366,7 +1549,7 @@ describe("ExpenseListDetail", () => {
     await user.upload(input, file)
 
     // Während des Scans: Overlay aktiv
-    expect(uploadAndProcessReceipt).toHaveBeenCalledWith("l1", file, "m1")
+    expect(uploadAndProcessReceipt).toHaveBeenCalledWith("l1", file)
     const overlay = screen.getByRole("status")
     expect(overlay.getAttribute("aria-busy")).toBe("true")
     expect(within(overlay).getByText("Wird gescannt...")).toBeTruthy()
@@ -1437,6 +1620,7 @@ describe("ExpenseListDetail", () => {
       paidByMemberId: "m1",
       isPayerAllocation: false,
       isReceipt: true,
+      processingStatus: "completed",
       parentItemId: null,
       comment: null,
       item_date: "2026-01-03",
@@ -1450,6 +1634,7 @@ describe("ExpenseListDetail", () => {
       paidByMemberId: "m1",
       isPayerAllocation: false,
       isReceipt: false,
+      processingStatus: "completed",
       parentItemId: "parent-1",
       comment: null,
       item_date: "2026-01-03",

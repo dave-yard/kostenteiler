@@ -14,6 +14,7 @@ function item(overrides: Partial<ExpenseItem> & { id: string }): ExpenseItem {
     paidByMemberId: "a",
     isPayerAllocation: false,
     isReceipt: false,
+    processingStatus: "completed",
     parentItemId: null,
     comment: null,
     item_date: "2026-10-28",
@@ -57,6 +58,28 @@ describe("itemHierarchy", () => {
       ["bon", 4500, "a"],
       ["socken", 500, "b"],
       ["kaese", 1230, "a"],
+    ])
+  })
+
+  it("schließt offene Bons unabhängig vom Nullbetrag aus Summen und Abrechnung aus", () => {
+    const nodes = buildItemNodes([
+      item({
+        id: "open-receipt",
+        amountCents: 0,
+        isReceipt: true,
+        processingStatus: "retry_required",
+      }),
+      item({
+        id: "completed-receipt",
+        amountCents: 300,
+        isReceipt: true,
+        processingStatus: "completed_ai",
+      }),
+    ])
+
+    expect(sumTopLevelCents(nodes)).toBe(300)
+    expect(toSettlementItems(nodes).map((entry) => entry.id)).toEqual([
+      "completed-receipt",
     ])
   })
 

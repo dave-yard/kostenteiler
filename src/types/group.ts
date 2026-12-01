@@ -1,3 +1,7 @@
+import type { ReceiptProcessingStatus } from "../../database.types"
+
+export type ExpenseItemProcessingStatus = ReceiptProcessingStatus
+
 export interface Group {
   id: string
   name: string
@@ -54,10 +58,13 @@ export interface ExpenseItem {
   paidByMemberId: string | null
   isPayerAllocation: boolean
   isReceipt: boolean
+  processingStatus: ReceiptProcessingStatus
   parentItemId: string | null
   comment: string | null
   item_date: string
   createdAt: string
+  updatedAt?: string
+  receiptRetryStartedAt?: string
 }
 
 export interface ExpenseItemDatabaseRow {
@@ -68,10 +75,12 @@ export interface ExpenseItemDatabaseRow {
   paid_by_member_id: string | null
   is_payer_allocation: boolean
   is_receipt: boolean
+  processing_status: ReceiptProcessingStatus
   parent_item_id: string | null
   comment: string | null
   item_date: string
   created_at: string
+  receipt_retry_started_at?: string | null
 }
 
 export interface ExpenseItemTransferPair {

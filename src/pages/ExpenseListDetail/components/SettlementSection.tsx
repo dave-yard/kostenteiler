@@ -6,6 +6,7 @@ import { useConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getActionErrorMessage } from "@/lib/errorMessage"
 import { toSettlementItems, type ItemNode } from "@/lib/itemHierarchy"
 import { formatCents } from "@/lib/money"
+import { isOpenReceipt } from "@/lib/receiptProcessing"
 import { calculateSettlement, type Settlement } from "@/lib/settlement"
 import type { ExpenseSplitRule } from "@/lib/expenseSplit"
 import type {
@@ -64,6 +65,7 @@ export function SettlementSection({
   const [busyPaymentId, setBusyPaymentId] = useState<string | null>(null)
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const paymentRequestKey = `${list.id}:${paymentReload}`
+  const openReceiptCount = items.filter(isOpenReceipt).length
 
   let settlement: Settlement | null = null
   let settlementError: string | null = rulesErrorMessage
@@ -121,6 +123,11 @@ export function SettlementSection({
     )[0]
 
   async function handleCloseList() {
+    if (openReceiptCount > 0) {
+      setCloseError("Bitte schließe zuerst alle offenen Bons ab.")
+      return
+    }
+
     if (
       !(await confirm(
         `Liste „${list.name}“ abschließen? Danach kann sie nicht mehr als offen geführt werden.`
@@ -189,6 +196,13 @@ export function SettlementSection({
         aria-label="Abrechnung"
         className="mt-4 shrink-0 border-t border-border pt-3"
       >
+        {openReceiptCount > 0 && (
+          <p className="mb-2 text-sm text-danger-text" role="alert">
+            {openReceiptCount === 1
+              ? "Die Liste kann erst abgeschlossen werden, wenn der offene Bon verarbeitet oder manuell erfasst wurde."
+              : `Die Liste kann erst abgeschlossen werden, wenn alle ${openReceiptCount} offenen Bons verarbeitet oder manuell erfasst wurden.`}
+          </p>
+        )}
         <Button
           aria-controls="settlement-details"
           aria-expanded={isSettlementOpen}
@@ -200,11 +214,13 @@ export function SettlementSection({
           <span className="min-w-0 font-medium">
             {settlementError
               ? "Abrechnung nicht verfügbar"
-              : !settlement || items.length === 0
-                ? "Noch nichts abzurechnen"
-                : topCreditor
-                  ? `${memberNames.get(topCreditor.memberId) ?? "Unbekannt"} bekommt am meisten zurück: ${formatCents(topCreditor.balanceCents)}`
-                  : "Alles ausgeglichen"}
+              : openReceiptCount > 0
+                ? "Abrechnung nach Bonverarbeitung verfügbar"
+                : !settlement || items.length === 0
+                  ? "Noch nichts abzurechnen"
+                  : topCreditor
+                    ? `${memberNames.get(topCreditor.memberId) ?? "Unbekannt"} bekommt am meisten zurück: ${formatCents(topCreditor.balanceCents)}`
+                    : "Alles ausgeglichen"}
           </span>
           {isSettlementOpen ? (
             <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
@@ -316,7 +332,11 @@ export function SettlementSection({
               <div className="flex justify-end">
                 <Button
                   className="rounded-xl bg-brand-primary text-white hover:bg-brand-primary-hover"
-                  disabled={isClosing || Boolean(settlementError)}
+                  disabled={
+                    isClosing ||
+                    Boolean(settlementError) ||
+                    openReceiptCount > 0
+                  }
                   onClick={() => void handleCloseList()}
                   type="button"
                 >

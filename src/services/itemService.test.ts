@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
   clearReceiptImageCache,
+  completeReceiptWithAiProposal,
   createExpenseItem,
   deleteExpenseItem,
   getExpenseItems,
@@ -10,6 +11,9 @@ import {
   getExpenseListMemberNames,
   getExpenseListSplitRules,
   getReceiptImage,
+  completeReceiptManually,
+  retryReceiptProcessing,
+  uploadAndProcessReceipt,
   transferExpenseItemToList,
   updateExpenseItem,
 } from "./itemService"
@@ -23,11 +27,14 @@ const query = {
   eq: vi.fn(),
   order: vi.fn(),
   or: vi.fn(),
+  single: vi.fn(),
   then: vi.fn(),
 }
 const from = vi.fn()
 const rpc = vi.fn()
 const invoke = vi.fn()
+const storageBucket = { upload: vi.fn(), remove: vi.fn() }
+const storage = { from: vi.fn(() => storageBucket) }
 
 const input = {
   name: "Socken",
@@ -50,11 +57,20 @@ beforeEach(() => {
   query.eq.mockReturnValue(query)
   query.order.mockReturnValue(query)
   query.or.mockReturnValue(query)
+  query.single.mockResolvedValue({
+    data: { receipt_storage_path: "list-1/receipt-1__receipt.jpg" },
+    error: null,
+  })
   from.mockReturnValue(query)
   invoke.mockResolvedValue({ data: null, error: null })
+  storageBucket.upload.mockResolvedValue({
+    data: { path: "list-1/item-id__receipt.jpg" },
+    error: null,
+  })
   vi.mocked(getSupabaseClient).mockReturnValue({
     from,
     rpc,
+    storage,
     functions: { invoke },
   } as never)
   rpc.mockResolvedValue({ data: "item-id", error: null })
@@ -116,16 +132,17 @@ describe("itemService", () => {
       },
     ])
 
-    await expect(getExpenseItemTransferPairs(["offset-1", "offset-1"])).resolves
-      .toEqual([
-        {
-          transferId: "transfer-1",
-          sourceItemId: "source-1",
-          offsetItemId: "offset-1",
-          targetItemId: "target-1",
-          isRoot: true,
-        },
-      ])
+    await expect(
+      getExpenseItemTransferPairs(["offset-1", "offset-1"])
+    ).resolves.toEqual([
+      {
+        transferId: "transfer-1",
+        sourceItemId: "source-1",
+        offsetItemId: "offset-1",
+        targetItemId: "target-1",
+        isRoot: true,
+      },
+    ])
     expect(from).toHaveBeenCalledWith("expense_item_transfer_pairs")
     expect(query.or).toHaveBeenCalledWith(
       "source_item_id.in.(offset-1),offset_item_id.in.(offset-1),target_item_id.in.(offset-1)"
@@ -161,6 +178,7 @@ describe("itemService", () => {
         comment: "Zum Nachfragen",
         item_date: "2026-10-26T10:00:00.000Z",
         created_at: "2026-10-26T10:00:00.000Z",
+        receipt_retry_started_at: "2026-10-26T10:02:00.000Z",
       },
     ])
 
@@ -168,7 +186,7 @@ describe("itemService", () => {
 
     expect(from).toHaveBeenCalledWith("expense_items")
     expect(query.select).toHaveBeenCalledWith(
-      "id, list_id, name, amount_cents, paid_by_member_id, is_payer_allocation, is_receipt, parent_item_id, comment, item_date, created_at"
+      "id, list_id, name, amount_cents, paid_by_member_id, is_payer_allocation, is_receipt, processing_status, parent_item_id, comment, item_date, created_at, updated_at, receipt_retry_started_at"
     )
     expect(query.eq).toHaveBeenCalledWith("list_id", "list-1")
     expect(items).toEqual([
@@ -180,10 +198,13 @@ describe("itemService", () => {
         paidByMemberId: "member-1",
         isPayerAllocation: false,
         isReceipt: false,
+        processingStatus: "completed",
         parentItemId: null,
         comment: "Zum Nachfragen",
         item_date: "2026-10-26T10:00:00.000Z",
         createdAt: "2026-10-26T10:00:00.000Z",
+        updatedAt: "2026-10-26T10:00:00.000Z",
+        receiptRetryStartedAt: "2026-10-26T10:02:00.000Z",
       },
     ])
   })
@@ -203,27 +224,236 @@ describe("itemService", () => {
     await expect(getExpenseItems("list-1")).rejects.toThrow("amount_cents")
   })
 
-  it("reads a receipt head with a null payer but rejects a payerless child", async () => {
+  it("reads a zero-amount open receipt but rejects a payerless child", async () => {
     const receipt = {
       id: "receipt",
       list_id: "list-1",
       name: "Bon",
-      amount_cents: 500,
+      amount_cents: 0,
       paid_by_member_id: null,
       is_receipt: true,
+      processing_status: "needs_review",
       parent_item_id: null,
       item_date: "2026-10-26T10:00:00.000Z",
       created_at: "2026-10-26T10:00:00.000Z",
     }
     mockRows([receipt])
     await expect(getExpenseItems("list-1")).resolves.toEqual([
-      expect.objectContaining({ paidByMemberId: null, isReceipt: true }),
+      expect.objectContaining({
+        paidByMemberId: null,
+        isReceipt: true,
+        processingStatus: "needs_review",
+      }),
     ])
 
     mockRows([
       { ...receipt, id: "child", is_receipt: false, parent_item_id: "receipt" },
     ])
     await expect(getExpenseItems("list-1")).rejects.toThrow("paid_by_member_id")
+  })
+
+  it("retries processing and manually completes the same receipt ID", async () => {
+    invoke.mockResolvedValue({
+      data: { status: "retry_required", error: "Bitte später versuchen." },
+      error: null,
+    })
+
+    rpc.mockResolvedValue({ data: null, error: null })
+
+    await expect(retryReceiptProcessing("receipt-1")).resolves.toMatchObject({
+      receiptId: "receipt-1",
+      status: "retry_required",
+    })
+
+    await completeReceiptManually("receipt-1", 2450)
+
+    expect(invoke).toHaveBeenCalledWith("process-receipt", {
+      body: {
+        receiptItemId: "receipt-1",
+        filePath: "list-1/receipt-1__receipt.jpg",
+        previewOnly: false,
+      },
+    })
+    expect(rpc).toHaveBeenCalledWith("complete_receipt_manually", {
+      p_expense_item_id: "receipt-1",
+      p_amount_cents: 2450,
+    })
+    expect(rpc).not.toHaveBeenCalledWith(
+      "create_expense_item_hierarchical",
+      expect.anything()
+    )
+  })
+
+  it("allows explicit confirmation of an AI proposal with a sum mismatch", async () => {
+    rpc.mockResolvedValue({ data: null, error: null })
+    const proposal = {
+      storeName: "Supermarkt",
+      totalCents: 500,
+      date: "",
+      items: [{ name: "Milch", amountCents: 400 }],
+      reconciliation: {
+        itemsTotalCents: 400,
+        differenceCents: 100,
+        matches: false,
+        needsReview: false,
+      },
+    }
+
+    await completeReceiptWithAiProposal("receipt-1", proposal)
+
+    expect(rpc).toHaveBeenCalledWith("complete_receipt_ai", {
+      p_expense_item_id: "receipt-1",
+      p_name: "Supermarkt",
+      p_amount_cents: 500,
+      p_item_date: null,
+      p_items: proposal.items,
+      p_confirm_manual_override: true,
+    })
+  })
+
+  it("keeps a successfully analyzed mismatched receipt completed with a warning", async () => {
+    invoke.mockResolvedValue({
+      data: {
+        status: "completed_ai",
+        error:
+          "Bon-Summe und Summe der erkannten Unterpositionen weichen voneinander ab.",
+        result: {
+          storeName: "Supermarkt",
+          totalCents: 500,
+          date: "",
+          items: [{ name: "Milch", amountCents: 400 }],
+          reconciliation: {
+            itemsTotalCents: 400,
+            differenceCents: 100,
+            matches: false,
+            needsReview: false,
+          },
+        },
+      },
+      error: null,
+    })
+
+    const result = await uploadAndProcessReceipt(
+      "list-1",
+      new File(["receipt"], "receipt.jpg", { type: "image/jpeg" })
+    )
+
+    expect(result).toMatchObject({
+      receiptId: "item-id",
+      status: "completed_ai",
+      needsReview: false,
+      warning:
+        "Bon-Summe und Summe der erkannten Unterpositionen weichen voneinander ab.",
+    })
+  })
+
+  it("automatically finalizes a review response when a valid total was recognized", async () => {
+    invoke.mockResolvedValue({
+      data: {
+        status: "needs_review",
+        error: "Bitte prüfe den Vorschlag.",
+        result: {
+          storeName: "Supermarkt",
+          totalCents: 500,
+          date: "",
+          items: [{ name: "Milch", amountCents: 400 }],
+          reconciliation: {
+            itemsTotalCents: 400,
+            differenceCents: 100,
+            matches: false,
+            needsReview: true,
+          },
+        },
+      },
+      error: null,
+    })
+
+    const result = await uploadAndProcessReceipt(
+      "list-1",
+      new File(["receipt"], "receipt.jpg", { type: "image/jpeg" })
+    )
+
+    expect(result).toMatchObject({
+      status: "completed_ai",
+      needsReview: false,
+      warning:
+        "Bon-Summe und Summe der erkannten Unterpositionen weichen voneinander ab.",
+    })
+    expect(rpc).toHaveBeenCalledWith("complete_receipt_ai", {
+      p_expense_item_id: "item-id",
+      p_name: "Supermarkt",
+      p_amount_cents: 500,
+      p_item_date: null,
+      p_items: [{ name: "Milch", amountCents: 400 }],
+      p_confirm_manual_override: false,
+    })
+  })
+
+  it("requests manual entry only when the recognized total is missing", async () => {
+    invoke.mockResolvedValue({
+      data: {
+        status: "needs_review",
+        error: "Der Bon-Gesamtbetrag konnte nicht sicher erkannt werden.",
+        result: {
+          storeName: "Supermarkt",
+          totalCents: 0,
+          date: "",
+          items: [{ name: "Milch", amountCents: 400 }],
+          reconciliation: {
+            itemsTotalCents: 400,
+            differenceCents: 0,
+            matches: false,
+            needsReview: true,
+          },
+        },
+      },
+      error: null,
+    })
+
+    const result = await uploadAndProcessReceipt(
+      "list-1",
+      new File(["receipt"], "receipt.jpg", { type: "image/jpeg" })
+    )
+
+    expect(result.needsReview).toBe(true)
+    expect(result.proposal?.totalCents).toBeNull()
+  })
+
+  it("keeps the uploaded image and receipt header when AI requests a retry", async () => {
+    invoke.mockResolvedValue({
+      data: {
+        status: "retry_required",
+        error: "Bitte warte einige Minuten.",
+      },
+      error: null,
+    })
+
+    const result = await uploadAndProcessReceipt(
+      "list-1",
+      new File(["receipt"], "receipt.jpg", { type: "image/jpeg" })
+    )
+
+    expect(result).toMatchObject({
+      receiptId: "item-id",
+      needsReview: false,
+      warning: "Bitte warte einige Minuten.",
+    })
+    expect(rpc).toHaveBeenCalledWith("create_open_receipt_header", {
+      p_list_id: "list-1",
+    })
+    expect(rpc).toHaveBeenCalledWith("set_receipt_storage_path", {
+      p_expense_item_id: "item-id",
+      p_storage_path: expect.stringMatching(/^list-1\/item-id__/),
+    })
+    expect(storageBucket.upload).toHaveBeenCalledTimes(1)
+    expect(storageBucket.remove).not.toHaveBeenCalled()
+    expect(invoke).toHaveBeenCalledWith("process-receipt", {
+      body: {
+        receiptItemId: "item-id",
+        filePath: expect.stringMatching(/^list-1\/item-id__/),
+        previewOnly: false,
+      },
+    })
   })
 
   it("creates an item through the authorized database function", async () => {
@@ -257,20 +487,17 @@ describe("itemService", () => {
 
     await updateExpenseItem("item-1", { ...input, comment: "Bitte prüfen" })
 
-    expect(rpc).toHaveBeenCalledWith(
-      "update_expense_item_hierarchical",
-      {
-        p_item_id: "item-1",
-        p_name: "Socken",
-        p_amount_cents: 500,
-        p_paid_by_member_id: "member-1",
-        p_split_rule: null,
-        p_is_receipt: false,
-        p_item_date: "2026-01-03T00:13:00.000Z",
-        p_sync_children_paid_by: true,
-        p_comment: "Bitte prüfen",
-      }
-    )
+    expect(rpc).toHaveBeenCalledWith("update_expense_item_hierarchical", {
+      p_item_id: "item-1",
+      p_name: "Socken",
+      p_amount_cents: 500,
+      p_paid_by_member_id: "member-1",
+      p_split_rule: null,
+      p_is_receipt: false,
+      p_item_date: "2026-01-03T00:13:00.000Z",
+      p_sync_children_paid_by: true,
+      p_comment: "Bitte prüfen",
+    })
   })
 
   it("überträgt die Auswahl zur Zahler-Synchronisierung", async () => {
@@ -397,12 +624,9 @@ describe("itemService", () => {
 
     await deleteExpenseItem("item-1")
 
-    expect(rpc).toHaveBeenCalledWith(
-      "delete_expense_item",
-      {
+    expect(rpc).toHaveBeenCalledWith("delete_expense_item", {
       p_item_id: "item-1",
-      }
-    )
+    })
   })
 
   it("passes database errors on to the caller", async () => {
@@ -441,14 +665,29 @@ describe("itemService", () => {
       })
     })
 
-    it("returns null when no image exists or error occurs", async () => {
+    it("returns null for a missing image and surfaces other retrieval errors", async () => {
       invoke.mockResolvedValue({
         data: null,
-        error: new Error("Receipt not found"),
+        error: null,
+      })
+      await expect(getReceiptImage("item-empty")).resolves.toBeNull()
+
+      invoke.mockResolvedValue({
+        data: null,
+        error: Object.assign(new Error("Receipt not found"), {
+          context: new Response("", { status: 404 }),
+        }),
       })
 
-      const result = await getReceiptImage("item-missing")
-      expect(result).toBeNull()
+      await expect(getReceiptImage("item-missing")).resolves.toBeNull()
+
+      invoke.mockResolvedValue({
+        data: null,
+        error: new Error("Network error"),
+      })
+      await expect(getReceiptImage("item-failed")).rejects.toThrow(
+        "Das Belegbild konnte nicht geladen werden"
+      )
     })
 
     it("fetches a fresh URL when explicitly requested", async () => {

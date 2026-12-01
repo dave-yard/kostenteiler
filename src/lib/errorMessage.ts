@@ -1,10 +1,42 @@
 const databaseMessages: Record<string, string> = {
+  "Expense list status is not open":
+    "Die Datenbank zeigt die Liste nicht als offen. Bitte lade die Liste neu oder prüfe den aktuellen Listenstatus.",
+  "Items can only be changed on open expense lists.":
+    "Die Position kann nur in einer offenen Liste angelegt oder geändert werden.",
+  "The expense list does not exist.": "Die Ausgabenliste gibt es nicht mehr.",
+  "Receipt item not found.": "Der Bonkopf wurde nicht gefunden.",
+  "The item is not a receipt.": "Die Position ist kein Bon.",
+  "The item is not a receipt header.": "Die Position ist kein Bonkopf.",
+  "Receipt storage path must be inside the list folder and start with the receipt item ID.":
+    "Der Belegpfad ist ungültig. Bitte versuche den Upload erneut.",
+  "The receipt storage path must be inside the list folder.":
+    "Der Belegpfad ist ungültig. Bitte versuche den Upload erneut.",
+  "A different file is already linked to this receipt.":
+    "Für diesen Bon ist bereits eine andere Datei gespeichert.",
+  "The receipt is not waiting for an upload.":
+    "Der Bon wartet nicht mehr auf einen Upload.",
+  "The receipt cannot be processed from its current status.":
+    "Dieser Bon kann in seinem aktuellen Status nicht erneut verarbeitet werden.",
+  "The receipt image has not been uploaded.":
+    "Für diesen Bon wurde noch kein Belegbild gespeichert.",
+  "The receipt has no linked storage path.":
+    "Für diesen Bon fehlt der Pfad zum Belegbild.",
+  "Receipt processing is no longer active.":
+    "Die Belegverarbeitung ist nicht mehr aktiv. Bitte lade den Bonstatus neu.",
+  "A receipt requiring review must not have a saved amount.":
+    "Der Bon benötigt eine Prüfung, bevor ein Betrag gespeichert werden kann.",
+  "The receipt cannot be completed manually from its current status.":
+    "Der Betrag kann für diesen Bon in seinem aktuellen Status nicht manuell gespeichert werden.",
+  "A manual receipt amount requires explicit confirmation before replacement.":
+    "Der manuell eingetragene Betrag darf nur nach einer ausdrücklichen Prüfung ersetzt werden.",
+  "The receipt cannot be completed by AI from its current status.":
+    "Der KI-Vorschlag kann für diesen Bon in seinem aktuellen Status nicht übernommen werden.",
+  "The receipt total does not match its sub-items.":
+    "Die Bon-Summe stimmt nicht mit den Unterpositionen überein.",
   "You are not allowed to perform this action on items.":
     "Dazu hast du bei Positionen keine Berechtigung.",
   "Archived groups are read-only.":
     "Archivierte Gruppen sind nur lesbar und können nicht geändert werden.",
-  "Items can only be changed on open expense lists.":
-    "Positionen können nur bei offenen Ausgabenlisten geändert werden.",
   "Item name must contain between 1 and 120 characters.":
     "Die Bezeichnung muss zwischen 1 und 120 Zeichen lang sein.",
   "The amount must be greater than zero.": "Der Betrag muss größer als 0 sein.",
@@ -70,6 +102,9 @@ const databaseMessages: Record<string, string> = {
 
 function readMessage(error: unknown) {
   if (error instanceof Error) {
+    if ("cause" in error && error.cause instanceof Error) {
+      return readMessage(error.cause)
+    }
     return error.message
   }
   if (
@@ -78,6 +113,9 @@ function readMessage(error: unknown) {
     "message" in error &&
     typeof error.message === "string"
   ) {
+    if ("cause" in error && error.cause instanceof Error) {
+      return readMessage(error.cause)
+    }
     return error.message
   }
 
@@ -94,15 +132,19 @@ export function getActionErrorMessage(error: unknown) {
     return databaseMessages[message]
   }
 
+  for (const [databaseMessage, translatedMessage] of Object.entries(
+    databaseMessages
+  )) {
+    if (message.toLowerCase().includes(databaseMessage.toLowerCase())) {
+      return translatedMessage
+    }
+  }
+
   const normalizedMessage = message.toLowerCase()
   if (
     normalizedMessage.includes("edge function returned a non-2xx status code")
   ) {
-    if (/^bon .+ wurde angelegt, aber/i.test(message)) {
-      return "Der Bon wurde bereits angelegt, aber die Belegverarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Ausgabenliste, bevor du erneut scannst."
-    }
-
-    return "Das Kontingent für die automatische Belegerkennung ist aktuell ausgeschöpft. Bitte warte einige Minuten, bevor du es erneut versuchst."
+    return "Der Bon und das Belegbild bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
   }
 
   if (
@@ -126,8 +168,9 @@ export function getActionErrorMessage(error: unknown) {
     return "Quell- und Zielliste müssen zur selben Gruppe gehören."
   }
   if (
-    normalizedMessage.includes("list") &&
-    (normalizedMessage.includes("open") || normalizedMessage.includes("closed"))
+    normalizedMessage.includes("source") &&
+    normalizedMessage.includes("target") &&
+    normalizedMessage.includes("list")
   ) {
     return "Übertragen ist nur zwischen offenen Listen möglich."
   }

@@ -66,6 +66,7 @@ function item(
     paidByMemberId: "anna",
     isPayerAllocation: false,
     isReceipt: false,
+    processingStatus: "completed",
     parentItemId: null,
     comment: null,
     createdAt: "2026-01-01T12:00:00Z",

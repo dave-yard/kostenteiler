@@ -13,12 +13,14 @@ interface ReceiptPreviewProps {
   itemId: string | null | undefined
   fallbackItemId?: string | null | undefined
   className?: string
+  compact?: boolean
 }
 
 export function ReceiptPreview({
   itemId,
   fallbackItemId,
   className = "",
+  compact = false,
 }: ReceiptPreviewProps) {
   const { getReceiptImage } = useExpenseLists()
   const [receipt, setReceipt] = useState<ReceiptImageResult | null>(null)
@@ -64,6 +66,7 @@ export function ReceiptPreview({
         console.warn("Beleg konnte nicht geladen werden:", err)
         if (isMounted) {
           setReceipt(null)
+          setOpenError("Das Belegbild konnte nicht geladen werden.")
         }
       } finally {
         if (isMounted) {
@@ -97,7 +100,9 @@ export function ReceiptPreview({
       const refreshedReceipt = await getReceiptImage(receiptSourceId, true)
       if (!refreshedReceipt) {
         newTab.close()
-        setOpenError("Der Beleg konnte nicht geladen werden. Bitte erneut versuchen.")
+        setOpenError(
+          "Der Beleg konnte nicht geladen werden. Bitte erneut versuchen."
+        )
         return
       }
 
@@ -106,7 +111,9 @@ export function ReceiptPreview({
     } catch (err) {
       console.warn("Beleg konnte nicht zum Öffnen aktualisiert werden:", err)
       newTab.close()
-      setOpenError("Der Beleg konnte nicht geladen werden. Bitte erneut versuchen.")
+      setOpenError(
+        "Der Beleg konnte nicht geladen werden. Bitte erneut versuchen."
+      )
     }
   }
 
@@ -124,17 +131,18 @@ export function ReceiptPreview({
   if (!receipt) {
     return (
       <div
-        className={`flex items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 p-4 text-xs text-muted-foreground ${className}`}
+        className={`flex items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 p-4 text-xs ${openError ? "text-danger-text" : "text-muted-foreground"} ${className}`}
+        role={openError ? "alert" : undefined}
       >
         <FileQuestion aria-hidden="true" className="size-4 shrink-0" />
-        <span>Keine Datei vorhanden</span>
+        <span>{openError ?? "Keine Datei vorhanden"}</span>
       </div>
     )
   }
 
   return (
     <div
-      className={`flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-xs lg:sticky lg:top-4 lg:h-full lg:max-h-[calc(100vh-2rem)] lg:min-h-0 ${className}`}
+      className={`${compact ? "flex max-w-lg flex-col gap-2 rounded-xl border border-border bg-card p-3" : "flex flex-col gap-2 rounded-xl border border-border bg-card p-3 shadow-xs lg:sticky lg:top-4 lg:h-full lg:max-h-[calc(100vh-2rem)] lg:min-h-0"} ${className}`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
@@ -174,13 +182,13 @@ export function ReceiptPreview({
 
       {receipt.isPdf ? (
         <iframe
-          className="h-72 w-full rounded-lg border border-border bg-muted/20 lg:min-h-72 lg:flex-1"
+          className={`w-full rounded-lg border border-border bg-muted/20 ${compact ? "h-48" : "h-72 lg:min-h-72 lg:flex-1"}`}
           src={receipt.url}
           title="Belegvorschau (PDF)"
         />
       ) : (
         <a
-          className="group relative block overflow-hidden rounded-lg border border-border bg-black/5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto"
+          className={`group relative block overflow-hidden rounded-lg border border-border bg-black/5 ${compact ? "max-h-72" : "lg:min-h-0 lg:flex-1 lg:overflow-y-auto"}`}
           href={receipt.url}
           onClick={(event) => {
             event.preventDefault()

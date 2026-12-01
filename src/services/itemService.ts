@@ -1,3 +1,5 @@
+import { FunctionsHttpError } from "@supabase/supabase-js"
+import "@/lib/consoleLogDev"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
   parseExpenseSplitRule,
@@ -6,25 +8,14 @@ import {
 import type {
   ExpenseItem,
   ExpenseItemDatabaseRow,
+  ExpenseItemProcessingStatus,
   ExpenseItemTransferPair,
   ExpenseItemTransferResult,
 } from "@/types/group"
 
-export interface ExpenseItemInput {
-  name: string
-  amountCents: number
-  paidByMemberId: string | null
-  splitRule?: ExpenseSplitRule | null
-  isReceipt?: boolean
-  parentItemId?: string | null
-  comment?: string | null
-  item_date?: string | null
-  syncChildrenPaidBy?: boolean
-}
-
-type ParsedReceipt = {
+export type ParsedReceipt = {
   storeName: string
-  totalCents: number
+  totalCents: number | null
   date: string
   items: Array<{
     name: string
@@ -38,262 +29,466 @@ type ParsedReceipt = {
   }
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+export type ReceiptProcessingResult = {
+  receiptId: string
+  status: ExpenseItemProcessingStatus | "preview"
+  warning?: string
+  proposal?: ParsedReceipt
+}
+
+export interface ExpenseItemInput {
+  name: string
+  amountCents: number
+  paidByMemberId: string | null
+  splitRule?: ExpenseSplitRule | null
+  isReceipt?: boolean
+  parentItemId?: string | null
+  comment?: string | null
+  item_date?: string | null
+  syncChildrenPaidBy?: boolean
 }
 
 export type UploadAndProcessReceiptResult = {
   receiptId: string
+  status: ReceiptProcessingResult["status"]
   needsReview: boolean
   warning?: string
+  proposal?: ParsedReceipt
+}
+
+type ReceiptSupabaseError = {
+  code?: string
+  message: string
+  details?: string | null
+  hint?: string | null
+}
+
+function logReceiptSupabaseError(
+  operation: string,
+  resourceId: string,
+  error: ReceiptSupabaseError,
+  analysis?: ParsedReceipt
+) {
+  if (!import.meta.env.DEV) return
+  console.error("[receipt][supabase] RPC failed", {
+    operation,
+    resourceId,
+    analysis: analysis
+      ? {
+          totalCents: analysis.totalCents,
+          itemsCount: analysis.items.length,
+          itemsTotalCents: analysis.reconciliation.itemsTotalCents,
+          differenceCents: analysis.reconciliation.differenceCents,
+          matches: analysis.reconciliation.matches,
+        }
+      : undefined,
+    error: {
+      code: error.code,
+      message: error.message,
+      details: error.details,
+      hint: error.hint,
+    },
+  })
+}
+
+function getReceiptAnalysisWarning(proposal: ParsedReceipt) {
+  if (proposal.reconciliation.matches) return undefined
+  if (proposal.items.length === 0) {
+    return "Es konnten keine Unterpositionen erkannt werden; der erkannte Gesamtbetrag wurde gespeichert."
+  }
+  return "Bon-Summe und Summe der erkannten Unterpositionen weichen voneinander ab."
 }
 
 export async function uploadAndProcessReceipt(
   listId: string,
-  file: File,
-  currentMemberId: string
+  file: File
 ): Promise<UploadAndProcessReceiptResult> {
   const supabase = getSupabaseClient()
+  const receiptImageType = getReceiptImageType(file)
+  const { data: receiptId, error: createError } = await supabase.rpc(
+    "create_open_receipt_header",
+    { p_list_id: listId }
+  )
+  if (createError) {
+    logReceiptSupabaseError("create_open_receipt_header", listId, createError)
+    throw createError
+  }
+  if (typeof receiptId !== "string") {
+    throw new Error("Der Bonkopf wurde erstellt, aber seine ID fehlt.")
+  }
 
-  let uploadedPath: string | null = null
-  let receiptId: string | null = null
+  let storagePath: string
+  try {
+    storagePath = await uploadReceiptImage(
+      listId,
+      receiptId,
+      file,
+      receiptImageType
+    )
+  } catch (error) {
+    throw new Error(
+      "Der Bon wurde angelegt, aber das Belegbild konnte nicht hochgeladen werden. Der offene Bon bleibt in der Liste erhalten; lade das Bild dort erneut hoch.",
+      { cause: error }
+    )
+  }
 
   try {
-    const extension = file.name.split(".").pop()?.toLowerCase() ?? ""
-    const inferredType =
-      extension === "png"
-        ? "image/png"
-        : extension === "webp"
-          ? "image/webp"
-          : extension === "jpg" || extension === "jpeg"
-            ? "image/jpeg"
-            : file.type
-
-    if (!inferredType.startsWith("image/")) {
-      throw new Error("Der Beleg muss als Bilddatei hochgeladen werden.")
-    }
-
-    const sanitizedFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_")
-    const temporaryPath = `${listId}/${crypto.randomUUID()}_${sanitizedFileName}`
-
-    const { data: storageData, error: storageError } = await supabase.storage
-      .from("receipts")
-      .upload(temporaryPath, file, {
-        contentType: inferredType,
-        upsert: false,
-      })
-
-    if (storageError) throw storageError
-    if (!storageData?.path) {
-      throw new Error("Storage hat keinen Dateipfad zurückgegeben.")
-    }
-
-    uploadedPath = storageData.path
-
-    const { data, error: processError } = await supabase.functions.invoke(
-      "process-receipt",
-      { body: { filePath: uploadedPath } }
-    )
-
-    if (processError) throw processError
-    if (!data) {
-      throw new Error("Die Belegerkennung hat keine Daten zurückgegeben.")
-    }
-
-    const parseResult = data as ParsedReceipt
-
-    // Ohne eine verlässliche Gesamtsumme kann kein korrekter Bon-Elterneintrag
-    // angelegt werden. Fehlende Positionen oder Namen brechen dagegen nicht ab.
-    if (!Number.isSafeInteger(parseResult.totalCents)) {
-      throw new Error(
-        "Die Belegerkennung hat keine gültige Gesamtsumme geliefert."
-      )
-    }
-
-    let needsReview = false
-    let missingNameCount = 0
-    let skippedItemCount = 0
-
-    const rawItems = Array.isArray(parseResult.items) ? parseResult.items : []
-
-    if (!Array.isArray(parseResult.items) || rawItems.length === 0) {
-      needsReview = true
-    }
-
-    const items = rawItems.flatMap((subItem) => {
-      if (
-        !subItem ||
-        !Number.isSafeInteger(subItem.amountCents) ||
-        subItem.amountCents === 0
-      ) {
-        // Einen unbekannten Betrag nicht erfinden: nur diese Position auslassen.
-        skippedItemCount += 1
-        needsReview = true
-        return []
-      }
-
-      const name = typeof subItem.name === "string" ? subItem.name.trim() : ""
-
-      if (!name) {
-        missingNameCount += 1
-        needsReview = true
-      }
-
-      return [
-        {
-          name: name || "Unbekannt",
-          amountCents: subItem.amountCents,
-        },
-      ]
-    })
-
-    const storeName =
-      typeof parseResult.storeName === "string"
-        ? parseResult.storeName.trim()
-        : ""
-
-    if (!storeName) {
-      needsReview = true
-    }
-
-    const itemsTotalCents = items.reduce(
-      (sum, item) => sum + item.amountCents,
-      0
-    )
-    const itemsTotalIsSafe = Number.isSafeInteger(itemsTotalCents)
-
-    if (!itemsTotalIsSafe) {
-      needsReview = true
-    } else if (itemsTotalCents !== parseResult.totalCents) {
-      needsReview = true
-    }
-
-    const warningDetails: string[] = []
-
-    if (missingNameCount > 0) {
-      warningDetails.push(
-        `${missingNameCount} Position(en) wurde(n) mit „Unbekannt“ gespeichert`
-      )
-    }
-
-    if (skippedItemCount > 0) {
-      warningDetails.push(
-        `${skippedItemCount} Position(en) mit ungültigem Betrag wurde(n) ausgelassen`
-      )
-    }
-
-    if (items.length === 0) {
-      warningDetails.push("es wurden keine gültigen Positionen erkannt")
-    }
-
-    if (!storeName) {
-      warningDetails.push("der Geschäftsname fehlt")
-    }
-
-    if (!itemsTotalIsSafe) {
-      warningDetails.push("die Summe der Positionen ist ungültig")
-    } else if (itemsTotalCents !== parseResult.totalCents) {
-      const differenceCents = itemsTotalCents - parseResult.totalCents
-      const difference = new Intl.NumberFormat("de-DE", {
-        style: "currency",
-        currency: "EUR",
-      }).format(Math.abs(differenceCents) / 100)
-
-      warningDetails.push(
-        `die Positionen weichen um ${difference} von der Gesamtsumme ab`
-      )
-    }
-
-    const warning = needsReview
-      ? `Bon wurde angelegt, bitte prüfen: ${warningDetails.join("; ")}.`
-      : undefined
-
-    receiptId = await createExpenseItem(listId, {
-      name: storeName || "Unbekannt",
-      amountCents: parseResult.totalCents,
-      isReceipt: true,
-      item_date: parseResult.date,
-      parentItemId: null,
-      paidByMemberId: null,
-    })
-
-    if (!receiptId) {
-      throw new Error("Die Datenbank hat keine Bon-ID zurückgegeben.")
-    }
-
-    for (const subItem of items) {
-      await createExpenseItem(listId, {
-        name: subItem.name,
-        amountCents: subItem.amountCents,
-        isReceipt: false,
-        item_date: parseResult.date,
-        parentItemId: receiptId,
-        paidByMemberId: currentMemberId,
-      })
-    }
-
-    const { data: attachment, error: attachError } =
-      await supabase.functions.invoke("attach-receipt", {
-        body: {
-          receiptItemId: receiptId,
-          filePath: uploadedPath,
-        },
-      })
-
-    if (
-      attachError ||
-      !attachment?.success ||
-      attachment.receiptItemId !== receiptId ||
-      !attachment.storagePath
-    ) {
-      throw new Error(
-        attachment?.error ??
-          attachError?.message ??
-          `Belegdatei konnte nicht mit Bon ${receiptId} verknüpft werden.`
-      )
-    }
-
+    const result = await processReceipt(receiptId, false, storagePath)
     return {
       receiptId,
-      needsReview,
-      warning,
+      status: result.status,
+      needsReview: result.status === "needs_review",
+      warning: result.warning,
+      proposal: result.proposal,
     }
   } catch (error) {
-    if (uploadedPath && !receiptId) {
-      const { error: cleanupError } = await supabase.storage
-        .from("receipts")
-        .remove([uploadedPath])
+    throw new Error(
+      `Der Bon und das Belegbild wurden gespeichert, aber die Verarbeitung ist noch offen. ${getErrorMessage(error)}`,
+      { cause: error }
+    )
+  }
+}
 
-      if (cleanupError) {
-        console.warn(
-          "Temporäre Belegdatei konnte nicht entfernt werden.",
-          cleanupError
-        )
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function getReceiptImageType(file: File) {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? ""
+  const inferredType =
+    extension === "png"
+      ? "image/png"
+      : extension === "webp"
+        ? "image/webp"
+        : extension === "jpg" || extension === "jpeg"
+          ? "image/jpeg"
+          : file.type
+
+  if (!inferredType.startsWith("image/")) {
+    throw new Error("Der Beleg muss als Bilddatei hochgeladen werden.")
+  }
+  return inferredType
+}
+
+async function uploadReceiptImage(
+  listId: string,
+  receiptId: string,
+  file: File,
+  contentType = getReceiptImageType(file)
+) {
+  const supabase = getSupabaseClient()
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_")
+  const storagePath = `${listId}/${receiptId}__${crypto.randomUUID()}_${safeName}`
+  const { data, error } = await supabase.storage
+    .from("receipts")
+    .upload(storagePath, file, { contentType, upsert: false })
+
+  if (error) throw error
+  if (!data?.path) {
+    throw new Error("Der Beleg wurde hochgeladen, aber der Dateipfad fehlt.")
+  }
+
+  const { error: pathError } = await supabase.rpc("set_receipt_storage_path", {
+    p_expense_item_id: receiptId,
+    p_storage_path: data.path,
+  })
+  if (pathError) {
+    logReceiptSupabaseError("set_receipt_storage_path", receiptId, pathError)
+    throw pathError
+  }
+
+  clearReceiptImageCache()
+  return data.path
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+function parseReceiptProposal(value: unknown): ParsedReceipt | undefined {
+  if (!isRecord(value) || !Array.isArray(value.items)) return undefined
+
+  const items = value.items.flatMap((item): ParsedReceipt["items"] => {
+    if (
+      !isRecord(item) ||
+      typeof item.name !== "string" ||
+      typeof item.amountCents !== "number" ||
+      !Number.isSafeInteger(item.amountCents) ||
+      item.amountCents === 0
+    ) {
+      return []
+    }
+    return [{ name: item.name, amountCents: item.amountCents }]
+  })
+  const totalCents =
+    typeof value.totalCents === "number" &&
+    Number.isSafeInteger(value.totalCents) &&
+    value.totalCents > 0
+      ? value.totalCents
+      : null
+  const itemsTotalCents = items.reduce(
+    (sum, item) => sum + item.amountCents,
+    0
+  )
+  const storeName =
+    typeof value.storeName === "string" ? value.storeName.trim() : ""
+  const matches =
+    totalCents !== null &&
+    items.length > 0 &&
+    Number.isSafeInteger(itemsTotalCents) &&
+    itemsTotalCents === totalCents
+
+  return {
+    storeName,
+    totalCents,
+    date: typeof value.date === "string" ? value.date : "",
+    items,
+    reconciliation: {
+      itemsTotalCents,
+      differenceCents:
+        totalCents === null ? 0 : totalCents - itemsTotalCents,
+      matches,
+      needsReview: totalCents === null,
+    },
+  }
+}
+
+async function processReceipt(
+  receiptId: string,
+  previewOnly = false,
+  filePath?: string
+): Promise<ReceiptProcessingResult> {
+  const resolvedFilePath =
+    filePath ?? (await getReceiptStoragePath(receiptId))
+  const { data, error } = await getSupabaseClient().functions.invoke(
+    "process-receipt",
+    {
+      body: {
+        receiptItemId: receiptId,
+        filePath: resolvedFilePath,
+        previewOnly,
+      },
+    }
+  )
+  if (error) {
+    if (error instanceof FunctionsHttpError) {
+      let responseError: string | undefined
+      try {
+        const body: unknown = await error.context.clone().json()
+        if (isRecord(body) && typeof body.error === "string") {
+          responseError = body.error
+        }
+      } catch {
+        responseError = undefined
       }
+      if (import.meta.env.DEV) {
+        console.error("[receipt][edge] request failed", {
+          receiptId,
+          previewOnly,
+          httpStatus: error.context.status,
+          sbErrorCode: error.context.headers.get("sb-error-code"),
+          error: responseError ?? error.message,
+        })
+      }
+    } else if (import.meta.env.DEV) {
+      console.error("[receipt][edge] request failed", {
+        receiptId,
+        previewOnly,
+        error: getErrorMessage(error),
+      })
     }
-
-    if (receiptId) {
-      throw new Error(
-        `Bon ${receiptId} wurde angelegt, aber der Vorgang wurde nicht vollständig abgeschlossen: ${getErrorMessage(error)}`,
-        { cause: error }
-      )
+    throw error
+  }
+  if (!isRecord(data) || typeof data.status !== "string") {
+    if (import.meta.env.DEV) {
+      console.error("[receipt][edge] invalid response contract", {
+        receiptId,
+        previewOnly,
+        responseKeys: isRecord(data) ? Object.keys(data) : [],
+      })
     }
+    throw new Error(
+      "Die Belegerkennung liefert ein veraltetes Antwortformat. Bitte die Supabase-Function process-receipt aktualisieren."
+    )
+  }
 
+  const statuses: Array<ExpenseItemProcessingStatus | "preview"> = [
+    "pending_upload",
+    "uploaded",
+    "processing",
+    "retry_required",
+    "needs_review",
+    "completed",
+    "completed_manual",
+    "completed_ai",
+    "preview",
+  ]
+  if (!statuses.includes(data.status as ExpenseItemProcessingStatus | "preview")) {
+    throw new Error("Die Belegerkennung hat einen ungültigen Status geliefert.")
+  }
+
+  const result: ReceiptProcessingResult = {
+    receiptId,
+    status: data.status as ExpenseItemProcessingStatus | "preview",
+    warning: typeof data.error === "string" ? data.error : undefined,
+    proposal: parseReceiptProposal(data.result),
+  }
+
+  if (import.meta.env.DEV) {
+    console.info("[receipt][analysis] response", {
+      receiptId,
+      previewOnly,
+      status: result.status,
+      warning: result.warning,
+      totalCents: result.proposal?.totalCents,
+      itemsCount: result.proposal?.items.length ?? 0,
+      itemsTotalCents: result.proposal?.reconciliation.itemsTotalCents,
+      differenceCents: result.proposal?.reconciliation.differenceCents,
+      matches: result.proposal?.reconciliation.matches,
+    })
+  }
+
+  if (
+    !previewOnly &&
+    result.status === "needs_review" &&
+    result.proposal?.totalCents !== null &&
+    result.proposal?.totalCents !== undefined
+  ) {
+    if (import.meta.env.DEV) {
+      console.warn("[receipt][analysis] auto-finalizing recognized amount", {
+        receiptId,
+        totalCents: result.proposal.totalCents,
+        itemsCount: result.proposal.items.length,
+        itemsTotalCents: result.proposal.reconciliation.itemsTotalCents,
+        differenceCents: result.proposal.reconciliation.differenceCents,
+        matches: result.proposal.reconciliation.matches,
+      })
+    }
+    await saveReceiptAiResult(receiptId, result.proposal, false)
+    return {
+      ...result,
+      status: "completed_ai",
+      warning: getReceiptAnalysisWarning(result.proposal),
+    }
+  }
+
+  return result
+}
+
+async function getReceiptStoragePath(receiptId: string): Promise<string> {
+  const { data, error } = await getSupabaseClient()
+    .from("expense_items")
+    .select("receipt_storage_path")
+    .eq("id", receiptId)
+    .single()
+
+  if (error) {
+    logReceiptSupabaseError("read receipt_storage_path", receiptId, error)
+    throw error
+  }
+  if (typeof data?.receipt_storage_path !== "string") {
+    throw new Error("Für diesen Bon ist kein Belegbild gespeichert.")
+  }
+  return data.receipt_storage_path
+}
+
+export async function uploadReceiptForExistingItem(
+  listId: string,
+  receiptId: string,
+  file: File
+) {
+  await uploadReceiptImage(listId, receiptId, file)
+}
+
+export async function retryReceiptProcessing(
+  receiptId: string,
+  previewOnly = false
+) {
+  return processReceipt(receiptId, previewOnly)
+}
+
+export async function completeReceiptManually(
+  receiptId: string,
+  amountCents: number
+) {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
+    throw new Error("Der Betrag muss größer als 0 sein.")
+  }
+
+  const { error } = await getSupabaseClient().rpc("complete_receipt_manually", {
+    p_expense_item_id: receiptId,
+    p_amount_cents: amountCents,
+  })
+  if (error) {
+    logReceiptSupabaseError("complete_receipt_manually", receiptId, error)
     throw error
   }
 }
 
-async function setExpenseitem_date(itemId: string, item_dateStr: string) {
+async function saveReceiptAiResult(
+  receiptId: string,
+  proposal: ParsedReceipt,
+  confirmManualOverride: boolean
+) {
+  if (
+    !proposal.totalCents ||
+    proposal.totalCents <= 0
+  ) {
+    throw new Error("Der KI-Vorschlag enthält keinen gültigen Gesamtbetrag.")
+  }
+
+  const analysis = {
+    totalCents: proposal.totalCents,
+    itemsCount: proposal.items.length,
+    itemsTotalCents: proposal.reconciliation.itemsTotalCents,
+    differenceCents: proposal.reconciliation.differenceCents,
+    matches: proposal.reconciliation.matches,
+  }
+  if (import.meta.env.DEV) {
+    console.info("[receipt][supabase] complete_receipt_ai request", {
+      receiptId,
+      ...analysis,
+      confirmManualOverride,
+    })
+  }
+
+  const { error } = await getSupabaseClient().rpc("complete_receipt_ai", {
+    p_expense_item_id: receiptId,
+    p_name: proposal.storeName || "Bon",
+    p_amount_cents: proposal.totalCents,
+    p_item_date: proposal.date || null,
+    p_items: proposal.items,
+    p_confirm_manual_override: confirmManualOverride,
+  })
+  if (error) {
+    logReceiptSupabaseError("complete_receipt_ai", receiptId, error, proposal)
+    throw error
+  }
+  if (import.meta.env.DEV) {
+    console.info("[receipt][supabase] complete_receipt_ai saved", {
+      receiptId,
+      ...analysis,
+      confirmManualOverride,
+    })
+  }
+}
+
+export async function completeReceiptWithAiProposal(
+  receiptId: string,
+  proposal: ParsedReceipt
+) {
+  return saveReceiptAiResult(receiptId, proposal, true)
+}
+
+async function setExpenseItemDate(itemId: string, itemDateStr: string) {
   // Prüfen, ob es bereits ein ISO-String ist oder noch konvertiert werden muss
   const itemISOdate =
-    item_dateStr.includes("T") || item_dateStr.includes("-")
-      ? item_dateStr
-      : germanToIsoDateTime(item_dateStr)
-
-  console.log("setExpenseitem_date konvertiert:", itemISOdate)
+    itemDateStr.includes("T") || itemDateStr.includes("-")
+      ? itemDateStr
+      : germanToIsoDateTime(itemDateStr)
 
   if (!itemISOdate) {
-    throw new Error("Ungültiges Datum für setExpenseitem_date")
+    throw new Error("Ungültiges Datum für setExpenseItemDate")
   }
 
   const { error } = await getSupabaseClient().rpc("set_expense_item_date", {
@@ -304,10 +499,6 @@ async function setExpenseitem_date(itemId: string, item_dateStr: string) {
   if (error) {
     throw error
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null
 }
 
 function readString(row: Record<string, unknown>, key: string): string {
@@ -460,7 +651,7 @@ export async function getExpenseItems(listId: string): Promise<ExpenseItem[]> {
   const { data, error } = await getSupabaseClient()
     .from("expense_items")
     .select(
-      "id, list_id, name, amount_cents, paid_by_member_id, is_payer_allocation, is_receipt, parent_item_id, comment, item_date, created_at"
+      "id, list_id, name, amount_cents, paid_by_member_id, is_payer_allocation, is_receipt, processing_status, parent_item_id, comment, item_date, created_at, updated_at, receipt_retry_started_at"
     )
     .eq("list_id", listId)
 
@@ -477,6 +668,9 @@ export async function getExpenseItems(listId: string): Promise<ExpenseItem[]> {
   const items = data.map((row) => {
     const databaseRow = row as ExpenseItemDatabaseRow
     const isReceipt = databaseRow.is_receipt === true
+    const processingStatus = readProcessingStatus(
+      databaseRow.processing_status
+    )
     const parentItemId =
       typeof databaseRow.parent_item_id === "string"
         ? databaseRow.parent_item_id
@@ -494,11 +688,20 @@ export async function getExpenseItems(listId: string): Promise<ExpenseItem[]> {
       paidByMemberId,
       isPayerAllocation: databaseRow.is_payer_allocation === true,
       isReceipt,
+      processingStatus,
       parentItemId,
       comment:
         typeof databaseRow.comment === "string" ? databaseRow.comment : null,
-      item_date: readString(row, "item_date") || readString(row, "item_date"),
+      item_date: readString(row, "item_date"),
       createdAt: readString(row, "created_at"),
+      updatedAt:
+        typeof row.updated_at === "string"
+          ? row.updated_at
+          : readString(row, "created_at"),
+      receiptRetryStartedAt:
+        typeof row.receipt_retry_started_at === "string"
+          ? row.receipt_retry_started_at
+          : undefined,
     }
   })
 
@@ -509,6 +712,27 @@ export async function getExpenseItems(listId: string): Promise<ExpenseItem[]> {
     // Bei Fehlern beim Laden der Regeln wird ohne die Spezialsortierung fortgefahren.
   }
 
+  function readProcessingStatus(value: unknown): ExpenseItemProcessingStatus {
+    if (value === undefined) return "completed"
+    const statuses: ExpenseItemProcessingStatus[] = [
+      "pending_upload",
+      "uploaded",
+      "processing",
+      "retry_required",
+      "needs_review",
+      "completed",
+      "completed_manual",
+      "completed_ai",
+    ]
+    if (
+      typeof value !== "string" ||
+      !statuses.includes(value as ExpenseItemProcessingStatus)
+    ) {
+      throw new Error("Supabase hat einen unbekannten Bonstatus geliefert.")
+    }
+    return value as ExpenseItemProcessingStatus
+  }
+
   // 1. Hauptpositionen: Neuestes Rechnungsdatum zuerst; bei gleichem Datum neueste Uhrzeit zuerst
   const topLevelItems = items
     .filter((item) => !item.parentItemId)
@@ -516,18 +740,12 @@ export async function getExpenseItems(listId: string): Promise<ExpenseItem[]> {
       const rawDateA = a.item_date || a.createdAt || ""
       const rawDateB = b.item_date || b.createdAt || ""
 
-      // console.log("item_date A:", a.name, a.item_date)
-      // console.log("createdAt A:", a.name, a.createdAt)
-      // console.log("item_date B:", b.name, b.item_date)
-      // console.log("createdAt B:", b.name, b.createdAt)
 
       const dateStrA =
         rawDateA.length === 10 ? `${rawDateA}T00:00:00Z` : rawDateA
       const dateStrB =
         rawDateB.length === 10 ? `${rawDateB}T00:00:00Z` : rawDateB
 
-      // console.log("dateString A:", a.name, dateStrA)
-      // console.log("sateString B", b.name, dateStrB)
 
       if (dateStrA !== dateStrB) {
         return dateStrB.localeCompare(dateStrA)
@@ -590,8 +808,8 @@ export async function createExpenseItem(
   listId: string,
   input: ExpenseItemInput
 ): Promise<string> {
-  console.log("##### createExpenseItem")
-  console.log(input.item_date)
+  consoleLogDev("##### createExpenseItem")
+  consoleLogDev(input.item_date)
 
   const isReceiptHead = input.isReceipt === true && !input.parentItemId
   if (!isReceiptHead && !input.paidByMemberId) {
@@ -619,7 +837,7 @@ export async function createExpenseItem(
     throw new Error("Die Position wurde erstellt, aber ihre ID fehlt.")
   }
   if (input.item_date) {
-    await setExpenseitem_date(data, input.item_date)
+    await setExpenseItemDate(data, input.item_date)
   }
 
   return data
@@ -629,11 +847,11 @@ export async function updateExpenseItem(
   itemId: string,
   input: ExpenseItemInput
 ): Promise<void> {
-  console.log("item_date", input.item_date)
+  consoleLogDev("item_date", input.item_date)
 
   // input.item_date ist hier bereits der ISO-String aus dem Frontend!
   const itemIsoDate = input.item_date ?? null
-  console.log("updateExpenseItem", itemIsoDate)
+  consoleLogDev("updateExpenseItem", itemIsoDate)
 
   const isReceiptHead = input.isReceipt === true && !input.parentItemId
   if (!isReceiptHead && !input.paidByMemberId) {
@@ -664,7 +882,7 @@ export async function updateExpenseItem(
     throw error
   }
   if (input.item_date) {
-    await setExpenseitem_date(itemId, input.item_date)
+    await setExpenseItemDate(itemId, input.item_date)
   }
 }
 
@@ -811,13 +1029,12 @@ export async function getReceiptImage(
 
       if (error) {
         const response = (error as { context?: Response }).context
-        const body = response ? await response.clone().text() : error.message
-
-        console.warn("get-receipt-image:", response?.status, body)
-        return null
+        if (response?.status === 404) return null
+        throw new Error("Das Belegbild konnte nicht geladen werden.", {
+          cause: error,
+        })
       }
 
-      console.log("picture-Date", data)
       if (!data) return null
 
       let url: string | null = null
@@ -870,7 +1087,6 @@ export async function getReceiptImage(
         }
       }
 
-      console.log("url", url)
       if (!url) return null
 
       const cleanUrl = url.split("?")[0].toLowerCase()
@@ -879,19 +1095,27 @@ export async function getReceiptImage(
         cleanUrl.endsWith(".pdf")
 
       return { url, isPdf }
-    } catch (err) {
-      console.warn("Fehler beim Abrufen des Belegs:", err)
-      return null
+    } catch (error) {
+      throw new Error("Das Belegbild konnte nicht geladen werden.", {
+        cause: error,
+      })
     }
   })()
 
   receiptImageCache.set(expenseItemId, fetchPromise)
 
-  const result = await fetchPromise
-  if (!result && receiptImageCache.get(expenseItemId) === fetchPromise) {
-    receiptImageCache.delete(expenseItemId)
+  try {
+    const result = await fetchPromise
+    if (!result && receiptImageCache.get(expenseItemId) === fetchPromise) {
+      receiptImageCache.delete(expenseItemId)
+    }
+    return result
+  } catch (error) {
+    if (receiptImageCache.get(expenseItemId) === fetchPromise) {
+      receiptImageCache.delete(expenseItemId)
+    }
+    throw error
   }
-  return result
 }
 
 export function clearReceiptImageCache() {
