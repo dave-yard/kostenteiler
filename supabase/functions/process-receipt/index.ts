@@ -36,6 +36,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
+}
+
+function hasValidPdfPagePaths(
+  paths: string[] | undefined,
+  folder: string,
+  receiptItemId: string
+): paths is string[] {
+  if (!paths || paths.length < 1 || paths.length > 3) return false
+
+  const prefix = `${folder}/${receiptItemId}__`
+  const firstPathSuffix = paths[0].startsWith(prefix)
+    ? paths[0].slice(prefix.length)
+    : ""
+  const match =
+    /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})_page-1\.jpg$/i.exec(
+      firstPathSuffix
+    )
+  const uploadId = match?.[1]
+  return Boolean(
+    uploadId &&
+      paths.every(
+        (path, index) =>
+          path === `${prefix}${uploadId}_page-${index + 1}.jpg`
+      )
+  )
+}
+
 function logReceiptRpcError(
   operation: string,
   receiptItemId: string,
@@ -164,7 +193,11 @@ Deno.serve(async (req: Request) => {
     typeof body.receiptItemId !== "string" ||
     !/^[0-9a-f-]{36}$/i.test(body.receiptItemId) ||
     typeof body.filePath !== "string" ||
-    (body.previewOnly !== undefined && typeof body.previewOnly !== "boolean")
+    (body.previewOnly !== undefined && typeof body.previewOnly !== "boolean") ||
+    (body.pagePaths !== undefined &&
+      (!isStringArray(body.pagePaths) ||
+        body.pagePaths.length < 1 ||
+        body.pagePaths.length > 3))
   ) {
     return jsonResponse(
       { error: "A valid receiptItemId and filePath are required" },
@@ -175,6 +208,9 @@ Deno.serve(async (req: Request) => {
   const receiptItemId = body.receiptItemId
   const requestedFilePath = body.filePath
   const previewOnly = body.previewOnly === true
+  const requestedPagePaths = isStringArray(body.pagePaths)
+    ? body.pagePaths
+    : undefined
   let processingClaimed = false
 
   try {
@@ -216,15 +252,52 @@ Deno.serve(async (req: Request) => {
       .from("receipts")
       .download(storagePath)
     if (downloadError || !file) {
-      throw new Error("The receipt image could not be read.")
+      throw new Error("The receipt file could not be read.")
     }
 
-    const mimeType = file.type || "image/jpeg"
-    if (!mimeType.startsWith("image/")) {
-      throw new Error("The receipt file must be an image.")
+    const isPdf =
+      file.type.toLowerCase().includes("pdf") ||
+      storagePath.toLowerCase().endsWith(".pdf")
+    const modelImages: Blob[] = []
+    if (isPdf) {
+      const folder = storagePath.slice(0, storagePath.lastIndexOf("/"))
+      if (!hasValidPdfPagePaths(requestedPagePaths, folder, receiptItemId)) {
+        throw new Error("The PDF receipt pages are missing or invalid.")
+      }
+
+      for (const pagePath of requestedPagePaths) {
+        const { data: page, error: pageError } = await supabase.storage
+          .from("receipts")
+          .download(pagePath)
+        if (pageError || !page) {
+          throw new Error("A rendered PDF receipt page could not be read.")
+        }
+        if (page.type && !page.type.toLowerCase().startsWith("image/")) {
+          throw new Error("A rendered PDF receipt page is not an image.")
+        }
+        modelImages.push(page)
+      }
+    } else {
+      if (!file.type.toLowerCase().startsWith("image/")) {
+        throw new Error("The receipt file must be an image or PDF.")
+      }
+      modelImages.push(file)
     }
 
-    const base64Image = bytesToBase64(new Uint8Array(await file.arrayBuffer()))
+    const imageContent = await Promise.all(
+      modelImages.map(async (image) => {
+        const mimeType = image.type || "image/jpeg"
+        const base64Image = bytesToBase64(
+          new Uint8Array(await image.arrayBuffer())
+        )
+        return {
+          type: "image_url" as const,
+          image_url: {
+            url: `data:${mimeType};base64,${base64Image}`,
+          },
+        }
+      })
+    )
     const model = "qwen/qwen3.8-27b"
     const providerResponse = await fetch(
       "https://api.groq.com/openai/v1/chat/completions",
@@ -240,13 +313,13 @@ Deno.serve(async (req: Request) => {
             {
               role: "user",
               content: [
-                { type: "text", text: createReceiptPrompt() },
                 {
-                  type: "image_url",
-                  image_url: {
-                    url: `data:${mimeType};base64,${base64Image}`,
-                  },
+                  type: "text",
+                  text: isPdf
+                    ? `${createReceiptPrompt()}\n\nDie folgenden Bilder sind Seiten desselben Bons. Berücksichtige alle Seiten gemeinsam und erfasse jede relevante Position nur einmal.`
+                    : createReceiptPrompt(),
                 },
+                ...imageContent,
               ],
             },
           ],
@@ -284,7 +357,7 @@ Deno.serve(async (req: Request) => {
           ? retryAfterSeconds
             ? `Das Kontingent der Belegerkennung ist momentan ausgeschöpft. Bitte warte mindestens ${Math.max(1, Math.ceil(retryAfterSeconds / 60))} Minute(n), bevor du es erneut versuchst.`
             : "Das Kontingent der Belegerkennung ist momentan ausgeschöpft. Bitte warte einige Minuten, bevor du es erneut versuchst."
-          : "Die Belegerkennung ist vorübergehend nicht verfügbar. Dein Bild und Bon bleiben gespeichert. Bitte versuche es später erneut."
+          : "Die Belegerkennung ist vorübergehend nicht verfügbar. Deine Belegdatei und der Bon bleiben gespeichert. Bitte versuche es später erneut."
       return jsonResponse({
         status: previewOnly ? "preview" : "retry_required",
         error: errorMessage,
@@ -457,7 +530,7 @@ Deno.serve(async (req: Request) => {
         status: previewOnly ? "preview" : "retry_required",
         error: previewOnly
           ? "Der KI-Vorschlag konnte nicht erstellt werden. Dein manuell eingetragener Betrag bleibt unverändert."
-          : "Die Belegerkennung konnte nicht abgeschlossen werden. Bild und Bon bleiben gespeichert. Bitte warte einige Minuten und versuche es dann erneut.",
+          : "Die Belegerkennung konnte nicht abgeschlossen werden. Belegdatei und Bon bleiben gespeichert. Bitte warte einige Minuten und versuche es dann erneut.",
       },
       503
     )

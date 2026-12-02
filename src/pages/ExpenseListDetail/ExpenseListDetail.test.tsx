@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -1510,6 +1511,10 @@ describe("ExpenseListDetail", () => {
       throw new Error("Dateiauswahl fehlt")
     }
     expect(input.hasAttribute("capture")).toBe(false)
+    expect(input.accept).toBe(
+      "image/png, image/jpeg, image/webp, application/pdf"
+    )
+    expect(input.type).toBe("file")
     const openFilePicker = vi.spyOn(input, "click").mockImplementation(() => {})
     const scanButton = screen.getByRole("button", { name: "Bon einscannen" })
 
@@ -1582,6 +1587,96 @@ describe("ExpenseListDetail", () => {
         "Der Bon wurde erfolgreich gescannt und angelegt."
       )
     ).toBeTruthy()
+  })
+
+  it("startet keinen Scan, wenn die Dateiauswahl abgebrochen wird", async () => {
+    getExpenseItems.mockResolvedValue([])
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await screen.findByText("Noch keine Positionen")
+    const input = document.getElementById(
+      "receipt-scan-input"
+    ) as HTMLInputElement
+
+    fireEvent.change(input, { target: { files: [] } })
+
+    expect(uploadAndProcessReceipt).not.toHaveBeenCalled()
+    expect(screen.queryByText("Wird gescannt...")).toBeNull()
+  })
+
+  it("zeigt einen Uploadfehler und setzt die Dateiauswahl danach zurück", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue([])
+    uploadAndProcessReceipt.mockRejectedValue(
+      new Error("The receipt image has not been uploaded.")
+    )
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await screen.findByText("Noch keine Positionen")
+    const input = document.getElementById(
+      "receipt-scan-input"
+    ) as HTMLInputElement
+    const file = new File(["receipt"], "receipt.png", { type: "image/png" })
+
+    await user.upload(input, file)
+
+    expect(uploadAndProcessReceipt).toHaveBeenCalledWith("l1", file)
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toContain(
+      "Für diesen Bon wurde noch keine Belegdatei gespeichert."
+    )
+    expect(input.value).toBe("")
+    expect(
+      (screen.getByRole("button", {
+        name: "Bon einscannen",
+      }) as HTMLButtonElement).disabled
+    ).toBe(false)
+  })
+
+  it("zeigt den manuellen Prüffall und erlaubt einen weiteren Upload", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue([])
+    uploadAndProcessReceipt.mockResolvedValue({
+      receiptId: "receipt-review",
+      status: "needs_review",
+      needsReview: true,
+      warning: "Bitte prüfe den Bon und gib den Betrag ein.",
+      proposal: {
+        storeName: "Supermarkt",
+        totalCents: null,
+        date: "",
+        items: [],
+        reconciliation: {
+          itemsTotalCents: 0,
+          differenceCents: 0,
+          matches: false,
+          needsReview: true,
+        },
+      },
+    })
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await screen.findByText("Noch keine Positionen")
+    const input = document.getElementById(
+      "receipt-scan-input"
+    ) as HTMLInputElement
+    const file = new File(["receipt"], "receipt.jpg", { type: "image/jpeg" })
+
+    await user.upload(input, file)
+
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toContain(
+      "Bitte prüfe den Bon und gib den Betrag ein."
+    )
+    expect(input.value).toBe("")
+    expect(
+      (screen.getByRole("button", {
+        name: "Bon einscannen",
+      }) as HTMLButtonElement).disabled
+    ).toBe(false)
   })
 
   it("zeigt im Bearbeitungsdialog die Beleg-Vorschau oder 'Keine Datei vorhanden'", async () => {

@@ -22,6 +22,13 @@ vi.mock("@/lib/supabase", () => ({
   getSupabaseClient: vi.fn(),
 }))
 
+vi.mock("@/lib/receiptPdf", () => ({
+  renderReceiptPdfPages: vi.fn(async () => [
+    new File(["page 1"], "receipt-page-1.jpg", { type: "image/jpeg" }),
+    new File(["page 2"], "receipt-page-2.jpg", { type: "image/jpeg" }),
+  ]),
+}))
+
 const query = {
   select: vi.fn(),
   eq: vi.fn(),
@@ -33,7 +40,7 @@ const query = {
 const from = vi.fn()
 const rpc = vi.fn()
 const invoke = vi.fn()
-const storageBucket = { upload: vi.fn(), remove: vi.fn() }
+const storageBucket = { upload: vi.fn(), remove: vi.fn(), download: vi.fn() }
 const storage = { from: vi.fn(() => storageBucket) }
 
 const input = {
@@ -63,8 +70,12 @@ beforeEach(() => {
   })
   from.mockReturnValue(query)
   invoke.mockResolvedValue({ data: null, error: null })
-  storageBucket.upload.mockResolvedValue({
-    data: { path: "list-1/item-id__receipt.jpg" },
+  storageBucket.upload.mockImplementation(async (path: string) => ({
+    data: { path },
+    error: null,
+  }))
+  storageBucket.download.mockResolvedValue({
+    data: new Blob(["pdf"], { type: "application/pdf" }),
     error: null,
   })
   vi.mocked(getSupabaseClient).mockReturnValue({
@@ -281,6 +292,113 @@ describe("itemService", () => {
     expect(rpc).not.toHaveBeenCalledWith(
       "create_expense_item_hierarchical",
       expect.anything()
+    )
+  })
+
+  it("rejects an unsupported receipt file before creating a receipt header", async () => {
+    const file = new File(["plain text"], "receipt.txt", {
+      type: "text/plain",
+    })
+
+    await expect(uploadAndProcessReceipt("list-1", file)).rejects.toThrow(
+      "Der Beleg muss als Bilddatei oder PDF hochgeladen werden."
+    )
+    expect(rpc).not.toHaveBeenCalled()
+    expect(storageBucket.upload).not.toHaveBeenCalled()
+  })
+
+  it("renders and scans a PDF while keeping the original file attached", async () => {
+    const file = new File(["pdf"], "receipt.pdf", {
+      type: "application/pdf",
+    })
+    invoke.mockResolvedValue({
+      data: {
+        status: "completed_ai",
+        result: {
+          storeName: "Supermarkt",
+          totalCents: 500,
+          date: "",
+          items: [{ name: "Milch", amountCents: 500 }],
+        },
+      },
+      error: null,
+    })
+
+    const result = await uploadAndProcessReceipt("list-1", file)
+
+    expect(result.status).toBe("completed_ai")
+    expect(storageBucket.upload).toHaveBeenCalledTimes(3)
+    expect(storageBucket.upload).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^list-1\/item-id__/),
+      file,
+      expect.objectContaining({ contentType: "application/pdf", upsert: false })
+    )
+    expect(storageBucket.upload).toHaveBeenNthCalledWith(
+      2,
+      expect.stringMatching(
+        /^list-1\/item-id__[0-9a-f-]{36}_page-1\.jpg$/
+      ),
+      expect.any(File),
+      { contentType: "image/jpeg", upsert: false }
+    )
+    expect(storageBucket.upload).toHaveBeenNthCalledWith(
+      3,
+      expect.stringMatching(
+        /^list-1\/item-id__[0-9a-f-]{36}_page-2\.jpg$/
+      ),
+      expect.any(File),
+      { contentType: "image/jpeg", upsert: false }
+    )
+    const page1Path = storageBucket.upload.mock.calls[1][0]
+    const page2Path = storageBucket.upload.mock.calls[2][0]
+    expect(page2Path).toBe(page1Path.replace("_page-1.jpg", "_page-2.jpg"))
+    expect(invoke).toHaveBeenCalledWith(
+      "process-receipt",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          receiptItemId: "item-id",
+          pagePaths: [page1Path, page2Path],
+        }),
+      })
+    )
+  })
+
+  it("re-renders stored PDFs before retrying receipt processing", async () => {
+    query.single.mockResolvedValueOnce({
+      data: { receipt_storage_path: "list-1/receipt-1__receipt.pdf" },
+      error: null,
+    })
+    invoke.mockResolvedValue({
+      data: {
+        status: "completed_ai",
+        result: {
+          storeName: "Supermarkt",
+          totalCents: 500,
+          date: "",
+          items: [{ name: "Milch", amountCents: 500 }],
+        },
+      },
+      error: null,
+    })
+
+    await retryReceiptProcessing("receipt-1")
+
+    expect(storageBucket.download).toHaveBeenCalledWith(
+      "list-1/receipt-1__receipt.pdf"
+    )
+    expect(storageBucket.upload).toHaveBeenCalledTimes(2)
+    const page1Path = storageBucket.upload.mock.calls[0][0]
+    const page2Path = storageBucket.upload.mock.calls[1][0]
+    expect(invoke).toHaveBeenCalledWith(
+      "process-receipt",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          receiptItemId: "receipt-1",
+          filePath: "list-1/receipt-1__receipt.pdf",
+          pagePaths: [page1Path, page2Path],
+        }),
+      })
     )
   })
 
@@ -686,7 +804,7 @@ describe("itemService", () => {
         error: new Error("Network error"),
       })
       await expect(getReceiptImage("item-failed")).rejects.toThrow(
-        "Das Belegbild konnte nicht geladen werden"
+        "Die Belegdatei konnte nicht geladen werden"
       )
     })
 

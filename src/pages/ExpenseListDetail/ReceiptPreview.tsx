@@ -66,7 +66,7 @@ export function ReceiptPreview({
         console.warn("Beleg konnte nicht geladen werden:", err)
         if (isMounted) {
           setReceipt(null)
-          setOpenError("Das Belegbild konnte nicht geladen werden.")
+          setOpenError("Die Belegdatei konnte nicht geladen werden.")
         }
       } finally {
         if (isMounted) {

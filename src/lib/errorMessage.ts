@@ -25,9 +25,9 @@ const databaseMessages: Record<string, string> = {
   "The receipt cannot be processed from its current status.":
     "Dieser Bon kann in seinem aktuellen Status nicht erneut verarbeitet werden.",
   "The receipt image has not been uploaded.":
-    "Für diesen Bon wurde noch kein Belegbild gespeichert.",
+    "Für diesen Bon wurde noch keine Belegdatei gespeichert.",
   "The receipt has no linked storage path.":
-    "Für diesen Bon fehlt der Pfad zum Belegbild.",
+    "Für diesen Bon fehlt der Pfad zur Belegdatei.",
   "Receipt processing is no longer active.":
     "Die Belegverarbeitung ist nicht mehr aktiv. Bitte lade den Bonstatus neu.",
   "A receipt requiring review must not have a saved amount.":
@@ -158,7 +158,7 @@ export function getActionErrorMessage(error: unknown) {
   if (
     normalizedMessage.includes("edge function returned a non-2xx status code")
   ) {
-    return "Der Bon und das Belegbild bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
+    return "Der Bon und die Belegdatei bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
   }
 
   if (

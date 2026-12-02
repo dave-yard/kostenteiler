@@ -1,6 +1,7 @@
 import { FunctionsHttpError } from "@supabase/supabase-js"
 import "@/lib/consoleLogDev"
 import { getSupabaseClient } from "@/lib/supabase"
+import { renderReceiptPdfPages } from "@/lib/receiptPdf"
 import {
   parseExpenseSplitRule,
   type ExpenseSplitRule,
@@ -104,7 +105,10 @@ export async function uploadAndProcessReceipt(
   file: File
 ): Promise<UploadAndProcessReceiptResult> {
   const supabase = getSupabaseClient()
-  const receiptImageType = getReceiptImageType(file)
+  const receiptFileType = getReceiptFileType(file)
+  const pdfPages = isPdfType(receiptFileType)
+    ? await renderReceiptPdfPages(file)
+    : undefined
   const { data: receiptId, error: createError } = await supabase.rpc(
     "create_open_receipt_header",
     { p_list_id: listId }
@@ -118,22 +122,31 @@ export async function uploadAndProcessReceipt(
   }
 
   let storagePath: string
+  let pagePaths: string[] | undefined
   try {
-    storagePath = await uploadReceiptImage(
+    storagePath = await uploadReceiptFile(
       listId,
       receiptId,
       file,
-      receiptImageType
+      receiptFileType
     )
+    if (pdfPages) {
+      pagePaths = await uploadReceiptPdfPages(listId, receiptId, pdfPages)
+    }
   } catch (error) {
     throw new Error(
-      "Der Bon wurde angelegt, aber das Belegbild konnte nicht hochgeladen werden. Der offene Bon bleibt in der Liste erhalten; lade das Bild dort erneut hoch.",
+      "Der Bon wurde angelegt, aber die Belegdatei oder PDF-Seiten konnten nicht vollständig hochgeladen werden. Der offene Bon bleibt in der Liste erhalten; lade die Datei dort erneut hoch.",
       { cause: error }
     )
   }
 
   try {
-    const result = await processReceipt(receiptId, false, storagePath)
+    const result = await processReceipt(
+      receiptId,
+      false,
+      storagePath,
+      pagePaths
+    )
     return {
       receiptId,
       status: result.status,
@@ -143,7 +156,7 @@ export async function uploadAndProcessReceipt(
     }
   } catch (error) {
     throw new Error(
-      `Der Bon und das Belegbild wurden gespeichert, aber die Verarbeitung ist noch offen. ${getErrorMessage(error)}`,
+      `Der Bon und die Belegdatei wurden gespeichert, aber die Verarbeitung ist noch offen. ${getErrorMessage(error)}`,
       { cause: error }
     )
   }
@@ -153,8 +166,12 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function getReceiptImageType(file: File) {
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? ""
+function getReceiptFileType(file: Blob & { name?: string }) {
+  const extension = file.name?.split(".").pop()?.toLowerCase() ?? ""
+  if (extension === "pdf" || file.type.toLowerCase() === "application/pdf") {
+    return "application/pdf"
+  }
+
   const inferredType =
     extension === "png"
       ? "image/png"
@@ -165,20 +182,28 @@ function getReceiptImageType(file: File) {
           : file.type
 
   if (!inferredType.startsWith("image/")) {
-    throw new Error("Der Beleg muss als Bilddatei hochgeladen werden.")
+    throw new Error("Der Beleg muss als Bilddatei oder PDF hochgeladen werden.")
   }
   return inferredType
 }
 
-async function uploadReceiptImage(
+function isPdfType(contentType: string) {
+  return contentType === "application/pdf"
+}
+
+async function uploadReceiptFile(
   listId: string,
   receiptId: string,
   file: File,
-  contentType = getReceiptImageType(file)
+  contentType = getReceiptFileType(file)
 ) {
   const supabase = getSupabaseClient()
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_")
-  const storagePath = `${listId}/${receiptId}__${crypto.randomUUID()}_${safeName}`
+  const storedName =
+    contentType === "application/pdf" && !safeName.toLowerCase().endsWith(".pdf")
+      ? `${safeName}.pdf`
+      : safeName
+  const storagePath = `${listId}/${receiptId}__${crypto.randomUUID()}_${storedName}`
   const { data, error } = await supabase.storage
     .from("receipts")
     .upload(storagePath, file, { contentType, upsert: false })
@@ -199,6 +224,33 @@ async function uploadReceiptImage(
 
   clearReceiptImageCache()
   return data.path
+}
+
+async function uploadReceiptPdfPages(
+  listId: string,
+  receiptId: string,
+  pages: File[]
+): Promise<string[]> {
+  const supabase = getSupabaseClient()
+  const paths: string[] = []
+  const uploadId = crypto.randomUUID()
+
+  for (const [index, page] of pages.entries()) {
+    const path = `${listId}/${receiptId}__${uploadId}_page-${index + 1}.jpg`
+    const { data, error } = await supabase.storage
+      .from("receipts")
+      .upload(path, page, {
+        contentType: "image/jpeg",
+        upsert: false,
+      })
+    if (error) throw error
+    if (data?.path !== path) {
+      throw new Error("Eine PDF-Seite wurde nicht korrekt gespeichert.")
+    }
+    paths.push(path)
+  }
+
+  return paths
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -256,7 +308,8 @@ function parseReceiptProposal(value: unknown): ParsedReceipt | undefined {
 async function processReceipt(
   receiptId: string,
   previewOnly = false,
-  filePath?: string
+  filePath?: string,
+  pagePaths?: string[]
 ): Promise<ReceiptProcessingResult> {
   const resolvedFilePath =
     filePath ?? (await getReceiptStoragePath(receiptId))
@@ -267,6 +320,7 @@ async function processReceipt(
         receiptItemId: receiptId,
         filePath: resolvedFilePath,
         previewOnly,
+        ...(pagePaths ? { pagePaths } : {}),
       },
     }
   )
@@ -387,7 +441,7 @@ async function getReceiptStoragePath(receiptId: string): Promise<string> {
     throw error
   }
   if (typeof data?.receipt_storage_path !== "string") {
-    throw new Error("Für diesen Bon ist kein Belegbild gespeichert.")
+    throw new Error("Für diesen Bon ist keine Belegdatei gespeichert.")
   }
   return data.receipt_storage_path
 }
@@ -397,14 +451,36 @@ export async function uploadReceiptForExistingItem(
   receiptId: string,
   file: File
 ) {
-  await uploadReceiptImage(listId, receiptId, file)
+  const fileType = getReceiptFileType(file)
+  if (isPdfType(fileType)) {
+    await renderReceiptPdfPages(file)
+  }
+  await uploadReceiptFile(listId, receiptId, file, fileType)
 }
 
 export async function retryReceiptProcessing(
   receiptId: string,
   previewOnly = false
 ) {
-  return processReceipt(receiptId, previewOnly)
+  const filePath = await getReceiptStoragePath(receiptId)
+  if (!filePath.toLowerCase().endsWith(".pdf")) {
+    return processReceipt(receiptId, previewOnly, filePath)
+  }
+
+  const listId = filePath.split("/")[0]
+  if (!listId) {
+    throw new Error("Der Belegpfad enthält keine Listen-ID.")
+  }
+  const { data: pdfFile, error } = await getSupabaseClient()
+    .storage.from("receipts")
+    .download(filePath)
+  if (error) throw error
+  if (!pdfFile) {
+    throw new Error("Die gespeicherte PDF-Datei konnte nicht geladen werden.")
+  }
+  const pages = await renderReceiptPdfPages(pdfFile)
+  const pagePaths = await uploadReceiptPdfPages(listId, receiptId, pages)
+  return processReceipt(receiptId, previewOnly, filePath, pagePaths)
 }
 
 export async function completeReceiptManually(
@@ -1030,7 +1106,7 @@ export async function getReceiptImage(
       if (error) {
         const response = (error as { context?: Response }).context
         if (response?.status === 404) return null
-        throw new Error("Das Belegbild konnte nicht geladen werden.", {
+        throw new Error("Die Belegdatei konnte nicht geladen werden.", {
           cause: error,
         })
       }
@@ -1096,7 +1172,7 @@ export async function getReceiptImage(
 
       return { url, isPdf }
     } catch (error) {
-      throw new Error("Das Belegbild konnte nicht geladen werden.", {
+      throw new Error("Die Belegdatei konnte nicht geladen werden.", {
         cause: error,
       })
     }

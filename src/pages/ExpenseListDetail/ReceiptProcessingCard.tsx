@@ -229,7 +229,7 @@ export function ReceiptProcessingCard({
         <div className="mt-3">
           <Input
             ref={fileInputRef}
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/png,image/jpeg,image/webp,application/pdf"
             className="sr-only"
             disabled={isBusy}
             onChange={(event) => void handleUpload(event.target.files?.[0])}
@@ -249,7 +249,7 @@ export function ReceiptProcessingCard({
             ) : (
               <Upload aria-hidden="true" className="size-4" />
             )}
-            Belegbild hochladen
+            Beleg hochladen
           </Button>
         </div>
       )}

@@ -993,7 +993,7 @@ export function ExpenseListDetail({
                     ref={receiptInputRef}
                     type="file"
                     id="receipt-scan-input"
-                    accept="image/png, image/jpeg, image/webp"
+                    accept="image/png, image/jpeg, image/webp, application/pdf"
                     className="hidden"
                     disabled={isScanning}
                     onChange={handleFileSelected}
