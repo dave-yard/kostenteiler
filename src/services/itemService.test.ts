@@ -3,17 +3,20 @@ import { getSupabaseClient } from "@/lib/supabase"
 import {
   clearReceiptImageCache,
   completeReceiptWithAiProposal,
+  completeReceiptManually,
   createExpenseItem,
   deleteExpenseItem,
   getExpenseItems,
+  getCompletelyAssignedMemberId,
   getExpenseItemSplitRule,
   getExpenseItemTransferPairs,
   getExpenseListMemberNames,
   getExpenseListSplitRules,
   getReceiptImage,
-  completeReceiptManually,
+  germanToIsoDateTime,
   retryReceiptProcessing,
   uploadAndProcessReceipt,
+  uploadReceiptForExistingItem,
   transferExpenseItemToList,
   updateExpenseItem,
 } from "./itemService"
@@ -178,6 +181,17 @@ describe("itemService", () => {
     expect(query.or.mock.calls[1][0]).toContain("item-20")
   })
 
+  it("rejects an invalid transfer response", async () => {
+    rpc.mockResolvedValue({
+      data: { transfer_id: "transfer-1" },
+      error: null,
+    })
+
+    await expect(
+      transferExpenseItemToList("source-1", { targetListId: "target-list" })
+    ).rejects.toThrow("gültigen Positions-IDs")
+  })
+
   it("reads items of a list and maps them to camelCase", async () => {
     mockRows([
       {
@@ -263,6 +277,27 @@ describe("itemService", () => {
     await expect(getExpenseItems("list-1")).rejects.toThrow("paid_by_member_id")
   })
 
+  it("rejects an unknown processing status from the database", async () => {
+    mockRows([
+      {
+        id: "receipt",
+        list_id: "list-1",
+        name: "Bon",
+        amount_cents: 0,
+        paid_by_member_id: null,
+        is_receipt: true,
+        processing_status: "unexpected_status",
+        parent_item_id: null,
+        item_date: "2026-10-26T10:00:00.000Z",
+        created_at: "2026-10-26T10:00:00.000Z",
+      },
+    ])
+
+    await expect(getExpenseItems("list-1")).rejects.toThrow(
+      "unbekannten Bonstatus"
+    )
+  })
+
   it("retries processing and manually completes the same receipt ID", async () => {
     invoke.mockResolvedValue({
       data: { status: "retry_required", error: "Bitte später versuchen." },
@@ -293,6 +328,35 @@ describe("itemService", () => {
       "create_expense_item_hierarchical",
       expect.anything()
     )
+  })
+
+  it("rejects invalid manual receipt amounts", async () => {
+    await expect(
+      completeReceiptManually("receipt-1", 0)
+    ).rejects.toThrow("größer als 0")
+    await expect(
+      completeReceiptManually("receipt-1", 12.5)
+    ).rejects.toThrow("größer als 0")
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it("passes preview mode through when retrying an existing image", async () => {
+    invoke.mockResolvedValue({
+      data: { status: "preview", result: null },
+      error: null,
+    })
+
+    await expect(
+      retryReceiptProcessing("receipt-1", true)
+    ).resolves.toMatchObject({ status: "preview" })
+
+    expect(invoke).toHaveBeenCalledWith("process-receipt", {
+      body: {
+        receiptItemId: "receipt-1",
+        filePath: "list-1/receipt-1__receipt.jpg",
+        previewOnly: true,
+      },
+    })
   })
 
   it("rejects an unsupported receipt file before creating a receipt header", async () => {
@@ -364,6 +428,28 @@ describe("itemService", () => {
     )
   })
 
+  it("uploads a replacement PDF to an existing receipt without creating a header", async () => {
+    const file = new File(["pdf"], "neuer-beleg.pdf", {
+      type: "application/pdf",
+    })
+
+    await uploadReceiptForExistingItem("list-1", "receipt-1", file)
+
+    expect(rpc).not.toHaveBeenCalledWith(
+      "create_open_receipt_header",
+      expect.anything()
+    )
+    expect(storageBucket.upload).toHaveBeenCalledWith(
+      expect.stringMatching(/^list-1\/receipt-1__/),
+      file,
+      expect.objectContaining({ contentType: "application/pdf", upsert: false })
+    )
+    expect(rpc).toHaveBeenCalledWith("set_receipt_storage_path", {
+      p_expense_item_id: "receipt-1",
+      p_storage_path: expect.stringMatching(/^list-1\/receipt-1__/),
+    })
+  })
+
   it("re-renders stored PDFs before retrying receipt processing", async () => {
     query.single.mockResolvedValueOnce({
       data: { receipt_storage_path: "list-1/receipt-1__receipt.pdf" },
@@ -427,6 +513,26 @@ describe("itemService", () => {
       p_items: proposal.items,
       p_confirm_manual_override: true,
     })
+  })
+
+  it("rejects an AI proposal without a valid positive total", async () => {
+    const proposal = {
+      storeName: "Supermarkt",
+      totalCents: 0,
+      date: "",
+      items: [],
+      reconciliation: {
+        itemsTotalCents: 0,
+        differenceCents: 0,
+        matches: false,
+        needsReview: true,
+      },
+    }
+
+    await expect(
+      completeReceiptWithAiProposal("receipt-1", proposal)
+    ).rejects.toThrow("gültigen Gesamtbetrag")
+    expect(rpc).not.toHaveBeenCalled()
   })
 
   it("keeps a successfully analyzed mismatched receipt completed with a warning", async () => {
@@ -535,6 +641,20 @@ describe("itemService", () => {
 
     expect(result.needsReview).toBe(true)
     expect(result.proposal?.totalCents).toBeNull()
+  })
+
+  it("rejects invalid receipt processing response contracts", async () => {
+    invoke.mockResolvedValue({
+      data: { status: "unknown_status" },
+      error: null,
+    })
+
+    await expect(
+      uploadAndProcessReceipt(
+        "list-1",
+        new File(["receipt"], "receipt.jpg", { type: "image/jpeg" })
+      )
+    ).rejects.toThrow("ungültigen Status")
   })
 
   it("keeps the uploaded image and receipt header when AI requests a retry", async () => {
@@ -685,6 +805,44 @@ describe("itemService", () => {
       })
     ).rejects.toThrow("wer bezahlt hat")
     expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it("detects only unambiguous complete payer assignments", () => {
+    expect(
+      getCompletelyAssignedMemberId(
+        { mode: "complete", memberId: "member-1" },
+        500
+      )
+    ).toBe("member-1")
+    expect(
+      getCompletelyAssignedMemberId(
+        {
+          mode: "percentage",
+          shares: [{ memberId: "member-1", basisPoints: 10000 }],
+        },
+        500
+      )
+    ).toBe("member-1")
+    expect(
+      getCompletelyAssignedMemberId(
+        {
+          mode: "fixed",
+          shares: [{ memberId: "member-1", amountCents: 500 }],
+        },
+        500
+      )
+    ).toBe("member-1")
+  })
+
+  it("converts supported German dates and rejects invalid dates", () => {
+    expect(germanToIsoDateTime("03.01.2026")).toBe(
+      new Date(2026, 0, 3, 0, 0, 0).toISOString()
+    )
+    expect(germanToIsoDateTime("03.01.2026 12:30")).toBe(
+      new Date(2026, 0, 3, 12, 30, 0).toISOString()
+    )
+    expect(germanToIsoDateTime("31.02.2026")).toBeNull()
+    expect(germanToIsoDateTime()).toBeNull()
   })
 
   it("loads an item split rule through the authorized database function", async () => {

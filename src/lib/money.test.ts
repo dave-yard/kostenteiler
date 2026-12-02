@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest"
-import { parseAmountToCents, parseSignedAmountToCents } from "./money"
+import {
+  formatCents,
+  parseAmountToCents,
+  parseSignedAmountToCents,
+} from "./money"
+
+describe("formatCents", () => {
+  it.each([
+    [0, "0,00 €"],
+    [29, "0,29 €"],
+    [1250, "12,50 €"],
+    [-1250, "-12,50 €"],
+    [123456, "1.234,56 €"],
+  ])("formatiert %i Cent", (amountCents, expected) => {
+    expect(formatCents(amountCents)).toBe(expected)
+  })
+})
 
 describe("parseAmountToCents", () => {
   it.each([

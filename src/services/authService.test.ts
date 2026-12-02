@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
+  resendSignupConfirmation,
   sendMagicLink,
   sendPasswordRecoveryEmail,
+  signInWithPassword,
   signUpWithPassword,
+  signOut,
   updatePassword,
 } from "./authService"
 
@@ -16,10 +19,13 @@ vi.mock("@/lib/supabase", () => ({
 // Simulierte Supabase-Auth-Funktionen. Anhand ihrer Aufzeichnungen wird geprüft,
 // mit welchen Angaben der Service Supabase aufgerufen hätte.
 const auth = {
+  resend: vi.fn(),
+  signInWithPassword: vi.fn(),
   signInWithOtp: vi.fn(),
   signUp: vi.fn(),
   resetPasswordForEmail: vi.fn(),
   updateUser: vi.fn(),
+  signOut: vi.fn(),
 }
 
 // Setzt vor jedem Test einen bekannten Ausgangszustand und erfolgreiche
@@ -29,9 +35,12 @@ beforeEach(() => {
   vi.mocked(getSupabaseClient).mockReturnValue({ auth } as never)
   window.history.replaceState({}, "", "/")
   auth.signInWithOtp.mockResolvedValue({ error: null })
+  auth.signInWithPassword.mockResolvedValue({ error: null })
   auth.signUp.mockResolvedValue({ data: { session: null }, error: null })
+  auth.resend.mockResolvedValue({ error: null })
   auth.resetPasswordForEmail.mockResolvedValue({ error: null })
   auth.updateUser.mockResolvedValue({ error: null })
+  auth.signOut.mockResolvedValue({ error: null })
 })
 
 afterEach(() => {
@@ -39,6 +48,25 @@ afterEach(() => {
 })
 
 describe("authService", () => {
+  it("signs in with email and password", async () => {
+    await signInWithPassword("person@example.com", "password123")
+
+    expect(auth.signInWithPassword).toHaveBeenCalledWith({
+      email: "person@example.com",
+      password: "password123",
+    })
+  })
+
+  it("surfaces sign-in errors", async () => {
+    auth.signInWithPassword.mockResolvedValueOnce({
+      error: new Error("Invalid login credentials"),
+    })
+
+    await expect(
+      signInWithPassword("person@example.com", "wrong")
+    ).rejects.toThrow("Invalid login credentials")
+  })
+
   it("registers the trimmed display name in auth metadata before email confirmation", async () => {
     await expect(
       signUpWithPassword("person@example.com", "password123", "  Alex  ")
@@ -125,6 +153,32 @@ describe("authService", () => {
       "person@example.com",
       { redirectTo: "https://dave-yard.github.io/kostenteiler/" }
     )
+  })
+
+  it("resends signup confirmation with the app redirect URL", async () => {
+    await resendSignupConfirmation("person@example.com")
+
+    expect(auth.resend).toHaveBeenCalledWith({
+      type: "signup",
+      email: "person@example.com",
+      options: {
+        emailRedirectTo: `${window.location.origin}/`,
+      },
+    })
+  })
+
+  it("surfaces resend and sign-out errors", async () => {
+    auth.resend.mockResolvedValueOnce({
+      error: new Error("Resend failed"),
+    })
+    await expect(
+      resendSignupConfirmation("person@example.com")
+    ).rejects.toThrow("Resend failed")
+
+    auth.signOut.mockResolvedValueOnce({
+      error: new Error("Sign-out failed"),
+    })
+    await expect(signOut()).rejects.toThrow("Sign-out failed")
   })
 
   // Der Service muss das neue Passwort an Supabase zur Aktualisierung übergeben.

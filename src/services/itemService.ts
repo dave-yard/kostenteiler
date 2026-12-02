@@ -985,12 +985,32 @@ export function germanToIsoDateTime(
 
   if (day === undefined || month === undefined || year === undefined)
     return null
+  if (
+    day < 1 ||
+    day > 31 ||
+    month < 1 ||
+    month > 12 ||
+    year < 1 ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  )
+    return null
 
   // Erstelle ein Date-Objekt in der lokalen Zeitzone des Browsers
   const localDate = new Date(year, month - 1, day, hours, minutes, 0)
 
   // Prüfen, ob das Datum gültig ist
-  if (isNaN(localDate.getTime())) return null
+  if (
+    isNaN(localDate.getTime()) ||
+    localDate.getFullYear() !== year ||
+    localDate.getMonth() !== month - 1 ||
+    localDate.getDate() !== day ||
+    localDate.getHours() !== hours ||
+    localDate.getMinutes() !== minutes
+  )
+    return null
 
   // Gibt einen sauberen ISO-String zurück, der die lokale Zeit korrekt nach UTC wandelt
   return localDate.toISOString()

@@ -68,7 +68,7 @@ describe("getActionErrorMessage", () => {
         new Error("Edge Function returned a non-2xx status code")
       )
     ).toBe(
-      "Der Bon und das Belegbild bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
+      "Der Bon und die Belegdatei bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
     )
   })
 
@@ -80,7 +80,7 @@ describe("getActionErrorMessage", () => {
         )
       )
     ).toBe(
-      "Der Bon und das Belegbild bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
+      "Der Bon und die Belegdatei bleiben gespeichert. Die Verarbeitung konnte nicht abgeschlossen werden. Bitte prüfe den Bon in der Liste und warte bei einem Kontingentfehler einige Minuten, bevor du es erneut versuchst."
     )
   })
 

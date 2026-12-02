@@ -1,12 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
+  acceptGroupInvitation,
   addGroupMember,
   archiveGroup,
+  createGroup,
+  createGroupInvitation,
+  createPersonalContact,
+  getGroupInvitation,
   getGroupMembers,
   getGroupSplitDefault,
+  getMyContacts,
   getMyGroups,
+  removeGroupMember,
+  removePersonalContact,
+  renameGroup,
+  renamePersonalContact,
+  saveMyGroupOrder,
+  setGroupMemberAdmin,
   setGroupSplitDefault,
+  setMyDisplayName,
+  updateGroupMemberPermissions,
 } from "./groupService"
 
 vi.mock("@/lib/supabase", () => ({
@@ -14,10 +28,40 @@ vi.mock("@/lib/supabase", () => ({
 }))
 
 const rpc = vi.fn()
+const query = {
+  select: vi.fn(),
+  insert: vi.fn(),
+  delete: vi.fn(),
+  update: vi.fn(),
+  eq: vi.fn(),
+  order: vi.fn(),
+  single: vi.fn(),
+  then: vi.fn(),
+}
+const from = vi.fn(() => query)
+const auth = {
+  updateUser: vi.fn(),
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(getSupabaseClient).mockReturnValue({ rpc } as never)
+  query.select.mockReturnValue(query)
+  query.insert.mockResolvedValue({ error: null })
+  query.delete.mockReturnValue(query)
+  query.update.mockReturnValue(query)
+  query.eq.mockReturnValue(query)
+  query.order.mockReturnValue(query)
+  query.single.mockResolvedValue({ data: { id: "group-1" }, error: null })
+  query.then.mockImplementation(
+    (resolve: (value: { data: unknown[]; error: null }) => unknown) =>
+      Promise.resolve({ data: [], error: null }).then(resolve)
+  )
+  auth.updateUser.mockResolvedValue({ error: null })
+  vi.mocked(getSupabaseClient).mockReturnValue({
+    rpc,
+    from,
+    auth,
+  } as never)
 })
 
 describe("groupService", () => {
@@ -179,5 +223,150 @@ describe("groupService", () => {
     rpc.mockResolvedValueOnce({ error: new Error("Not an admin") })
 
     await expect(archiveGroup("group-1")).rejects.toThrow("Not an admin")
+  })
+
+  it("normalizes and creates personal contacts", async () => {
+    await createPersonalContact("  Alex  ", "  Alex@Example.com  ")
+
+    expect(from).toHaveBeenCalledWith("personal_contacts")
+    expect(query.insert).toHaveBeenCalledWith({
+      display_name: "Alex",
+      email: "alex@example.com",
+    })
+  })
+
+  it("loads and removes personal contacts", async () => {
+    query.then.mockImplementationOnce(
+      (resolve: (value: { data: unknown[]; error: null }) => unknown) =>
+        Promise.resolve({
+          data: [
+            {
+              id: "contact-1",
+              display_name: "Alex",
+              email: "alex@example.com",
+            },
+          ],
+          error: null,
+        }).then(resolve)
+    )
+
+    await expect(getMyContacts()).resolves.toEqual([
+      {
+        id: "contact-1",
+        displayName: "Alex",
+        email: "alex@example.com",
+      },
+    ])
+    await removePersonalContact("contact-1")
+    expect(query.delete).toHaveBeenCalledOnce()
+    expect(query.eq).toHaveBeenCalledWith("id", "contact-1")
+  })
+
+  it("renames contacts and saves group ordering and display name", async () => {
+    rpc.mockResolvedValue({ error: null })
+
+    await renamePersonalContact("contact-1", "Alex", "alex@example.com")
+    await saveMyGroupOrder(["group-2", "group-1"])
+    await setMyDisplayName("Neuer Name")
+
+    expect(rpc).toHaveBeenCalledWith("rename_personal_contact", {
+      p_contact_id: "contact-1",
+      p_display_name: "Alex",
+      p_email: "alex@example.com",
+    })
+    expect(rpc).toHaveBeenCalledWith("set_my_group_order", {
+      p_group_ids: ["group-2", "group-1"],
+    })
+    expect(auth.updateUser).toHaveBeenCalledWith({
+      data: { display_name: "Neuer Name" },
+    })
+    expect(rpc).toHaveBeenCalledWith("set_my_display_name", {
+      p_display_name: "Neuer Name",
+    })
+  })
+
+  it("creates and resolves group invitations", async () => {
+    rpc
+      .mockResolvedValueOnce({ data: "invite-1", error: null })
+      .mockResolvedValueOnce({
+        data: [
+          {
+            group_id: "group-1",
+            group_name: "WG",
+            display_name: "Alex",
+          },
+        ],
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: "group-1", error: null })
+
+    await expect(createGroupInvitation("group-1", "contact-1")).resolves.toBe(
+      "invite-1"
+    )
+    await expect(getGroupInvitation("token-1")).resolves.toEqual({
+      groupId: "group-1",
+      groupName: "WG",
+      displayName: "Alex",
+    })
+    await expect(acceptGroupInvitation("token-1")).resolves.toBe("group-1")
+  })
+
+  it("rejects missing IDs in invitation and group responses", async () => {
+    rpc
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({ data: null, error: null })
+      .mockResolvedValueOnce({ data: null, error: null })
+
+    await expect(createGroupInvitation("group-1", "contact-1")).rejects.toThrow(
+      "Einladungslink"
+    )
+    await expect(getGroupInvitation("token-1")).rejects.toThrow(
+      "Einladung konnte nicht geladen"
+    )
+    await expect(acceptGroupInvitation("token-1")).rejects.toThrow(
+      "Gruppen-ID"
+    )
+    await expect(createGroup("WG")).rejects.toThrow("ID fehlt")
+  })
+
+  it("renames a group through the Supabase table update", async () => {
+    await renameGroup("group-1", "Neue WG")
+
+    expect(from).toHaveBeenCalledWith("groups")
+    expect(query.update).toHaveBeenCalledWith({ name: "Neue WG" })
+    expect(query.eq).toHaveBeenCalledWith("id", "group-1")
+    expect(query.select).toHaveBeenCalledWith("id")
+    expect(query.single).toHaveBeenCalledOnce()
+  })
+
+  it("updates member roles and permissions and removes members", async () => {
+    rpc.mockResolvedValue({ error: null })
+
+    await setGroupMemberAdmin("member-1", true)
+    await updateGroupMemberPermissions("member-1", {
+      canCreateItems: true,
+      canEditItems: false,
+      canDeleteItems: true,
+      canEditSplits: false,
+      canCloseLists: true,
+    })
+    await removeGroupMember("member-1")
+
+    expect(rpc).toHaveBeenCalledWith("set_group_member_admin", {
+      p_member_id: "member-1",
+      p_is_admin: true,
+    })
+    expect(rpc).toHaveBeenCalledWith("update_group_member_permissions", {
+      p_member_id: "member-1",
+      p_can_create_items: true,
+      p_can_edit_items: false,
+      p_can_delete_items: true,
+      p_can_edit_splits: false,
+      p_can_close_lists: true,
+    })
+    expect(rpc).toHaveBeenCalledWith("remove_group_member", {
+      p_member_id: "member-1",
+    })
   })
 })
