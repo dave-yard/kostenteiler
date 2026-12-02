@@ -1509,6 +1509,7 @@ describe("ExpenseListDetail", () => {
     if (!(input instanceof HTMLInputElement)) {
       throw new Error("Dateiauswahl fehlt")
     }
+    expect(input.hasAttribute("capture")).toBe(false)
     const openFilePicker = vi.spyOn(input, "click").mockImplementation(() => {})
     const scanButton = screen.getByRole("button", { name: "Bon einscannen" })
 

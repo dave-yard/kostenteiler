@@ -994,7 +994,6 @@ export function ExpenseListDetail({
                     type="file"
                     id="receipt-scan-input"
                     accept="image/png, image/jpeg, image/webp"
-                    capture="environment"
                     className="hidden"
                     disabled={isScanning}
                     onChange={handleFileSelected}
