@@ -20,6 +20,40 @@ describe("getActionErrorMessage", () => {
     ).toBe("Die Prozentanteile müssen zusammen genau 100 % ergeben.")
   })
 
+  it.each([
+    [
+      "Authentication required.",
+      "Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.",
+    ],
+    ["Expense list not found.", "Die Ausgabenliste wurde nicht gefunden."],
+    [
+      "Invalid receipt storage path.",
+      "Der Speicherpfad des Belegs ist ungültig. Bitte lade den Beleg erneut hoch.",
+    ],
+    [
+      "A receipt with a saved amount must be previewed, not replaced.",
+      "Ein Bon mit gespeichertem Betrag muss erst geprüft werden, bevor der Betrag ersetzt wird.",
+    ],
+    [
+      "A receipt requiring review is not a manual override.",
+      "Ein Bon mit Prüfbedarf kann nicht durch eine manuelle Betragseingabe ersetzt werden.",
+    ],
+    [
+      "Receipt sub-items must be an array.",
+      "Die Bon-Unterpositionen haben ein ungültiges Format.",
+    ],
+    [
+      "Receipt sub-items are invalid.",
+      "Die Bon-Unterpositionen enthalten ungültige Angaben.",
+    ],
+    [
+      "The receipt is currently being processed.",
+      "Der Bon wird gerade verarbeitet. Bitte warte, bevor du es erneut versuchst.",
+    ],
+  ])("übersetzt neue Datenbankmeldung %s", (message, expected) => {
+    expect(getActionErrorMessage(new Error(message))).toBe(expected)
+  })
+
   it("übersetzt den RPC-Fehler für Unterpositionen über der Bon-Summe", () => {
     expect(
       getActionErrorMessage(

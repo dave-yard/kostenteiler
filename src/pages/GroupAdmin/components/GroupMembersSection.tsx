@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import {
   Check,
   Crown,
@@ -59,42 +59,23 @@ export function GroupMembersSection({
     string | null
   >(null)
   const [permissionDrafts, setPermissionDrafts] = useState<
-    Record<string, GroupMemberPermissions>
+    Record<string, Partial<GroupMemberPermissions>>
   >({})
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
 
-  useEffect(() => {
-    setPermissionDrafts(
-      Object.fromEntries(
-        members.map((member) => [
-          member.id,
-          {
-            canCreateItems: member.canCreateItems,
-            canEditItems: member.canEditItems,
-            canDeleteItems: member.canDeleteItems,
-            canEditSplits: member.canEditSplits,
-            canCloseLists: member.canCloseLists,
-          },
-        ])
-      )
-    )
-  }, [members])
-
   function togglePermission(
-    memberId: string,
+    member: GroupMember,
     permission: keyof GroupMemberPermissions
   ) {
     setPermissionDrafts((current) => {
-      const memberPermissions = current[memberId]
-      if (!memberPermissions) {
-        return current
-      }
+      const memberDraft = current[member.id] ?? {}
+      const currentValue = memberDraft[permission] ?? member[permission]
 
       return {
         ...current,
-        [memberId]: {
-          ...memberPermissions,
-          [permission]: !memberPermissions[permission],
+        [member.id]: {
+          ...memberDraft,
+          [permission]: !currentValue,
         },
       }
     })
@@ -124,9 +105,13 @@ export function GroupMembersSection({
   }
 
   async function handleSavePermissions(member: GroupMember) {
-    const permissions = permissionDrafts[member.id]
-    if (!permissions) {
-      return
+    const permissions = {
+      canCreateItems: member.canCreateItems,
+      canEditItems: member.canEditItems,
+      canDeleteItems: member.canDeleteItems,
+      canEditSplits: member.canEditSplits,
+      canCloseLists: member.canCloseLists,
+      ...permissionDrafts[member.id],
     }
 
     setSavingMemberId(member.id)
@@ -219,10 +204,17 @@ export function GroupMembersSection({
         ) : (
           <div className="space-y-3">
             {members.map((member) => {
-              const draft = permissionDrafts[member.id]
-              const permissionsChanged =
-                draft &&
-                PERMISSIONS.some(({ key }) => draft[key] !== member[key])
+              const draft = {
+                canCreateItems: member.canCreateItems,
+                canEditItems: member.canEditItems,
+                canDeleteItems: member.canDeleteItems,
+                canEditSplits: member.canEditSplits,
+                canCloseLists: member.canCloseLists,
+                ...permissionDrafts[member.id],
+              }
+              const permissionsChanged = PERMISSIONS.some(
+                ({ key }) => draft[key] !== member[key]
+              )
 
               return (
                 <article
@@ -325,9 +317,7 @@ export function GroupMembersSection({
                                 <Checkbox
                                   checked={draft[key]}
                                   disabled={savingMemberId === member.id}
-                                  onCheckedChange={() =>
-                                    togglePermission(member.id, key)
-                                  }
+                                  onCheckedChange={() => togglePermission(member, key)}
                                 />
                                 {label}
                               </label>

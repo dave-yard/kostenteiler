@@ -1,6 +1,6 @@
 # Umsetzungsstand und offene Aufgaben
 
-Stand: 18. November 2026
+Stand: 1. Dezember 2026
 
 Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
 [Architektur](./ARCHITEKTUR.md), [Design](./DESIGN.md),
@@ -11,9 +11,10 @@ Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
 - `[x]` bedeutet: Der beschriebene **Teilumfang** ist im Repository erkennbar;
   dies ist keine Bestätigung der gesamten Anforderung einschließlich Backend.
 - `[ ]` bedeutet: offen, teilweise umgesetzt oder noch zu überprüfen.
-- Die Prüfung erfolgte anhand von Quellcode, Dokumenten und automatisierten
-  Prüfungen, nicht anhand eines verbundenen Supabase-Projekts oder eines
-  vollständigen manuellen Browser- und Accessibility-Tests.
+- Die Prüfung umfasst Quellcode, Dokumente, automatisierte Prüfungen und einen
+  begrenzten Browser-Smoke-Test. Ein verbundenes Supabase-Projekt sowie ein
+  vollständiger manueller Browser- und Accessibility-Test standen nicht zur
+  Verfügung.
 - „Nice to Have“ ist ausdrücklich kein MVP-Blocker; die übrigen Punkte aus
   FR-1 bis FR-5 gehören laut Anwendungs-Regelwerk zum MVP.
 
@@ -83,14 +84,14 @@ Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
 - [x] Geist Variable und gemeinsame UI-Bausteine für Button, Input, Checkbox
       und Toast sind eingebunden.
       ([Styles](./src/index.css), [UI-Komponenten](./src/components/ui/))
-- [x] Am Prüfdatum bestanden `npm test` (14 Dateien, 132 Tests) und
-      `npm run build`. `npm run lint` lief ohne Fehler, aber mit zwei Warnungen.
+- [x] `npm test` bestanden (23 Dateien, 265 Tests), `npm run lint` ohne Fehler
+      und `npm run build` erfolgreich. Der größte JavaScript-Chunk ist
+      340,83 kB; es gibt keine Chunk-Warnung über 500 kB.
 
 ### Listen und Automatisierung
 
-- [x] Listentyp und Konfiguration für einmalige und wiederkehrende Listen
-      ergänzen. Das Listenmodell und die Erstellung enthalten derzeit nur den
-      Namen und keinen Wiederholungstyp. (FR-2.3;
+- [x] Listentyp und Konfiguration für einmalige und wiederkehrende Listen sind
+      im Listenmodell und in Erstellung/Umwandlung enthalten. (FR-2.3;
       [Typen](./src/types/group.ts), [Listen-Service](./src/services/listService.ts))
 - [x] Automatische Periodenerzeugung für monatliche, quartalsweise und jährliche
       Intervalle einschließlich Monatsende/Schaltjahr implementieren; Positionen,
@@ -99,9 +100,9 @@ Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
 - [x] Manuellen und automatischen Abschluss für wiederkehrende Listen
       konfigurieren; bei automatischem Abschluss Salden und Vorschläge berechnen,
       ohne Zahlungen vorzeitig als bezahlt zu markieren. (FR-5.3)
-- [x] Erstellungs-, Abschluss- und Bezahlzeitpunkt **und handelnden Nutzer**
-      dauerhaft speichern und nachweisen. Das Frontend-Listenmodell enthält
-      Zeitpunkte, aber keine handelnden Nutzer. (MVP-Umfang)
+- [x] Erstellungs-, Abschluss- und Bezahlzeitpunkt sowie handelnde Nutzer sind
+      im Listenmodell und den Datenbankabläufen abgebildet. (MVP-Umfang;
+      [Typen](./src/types/group.ts), [Datenbankinformationen](./supabase/DatabaseInformations.md))
 
 ### Abschluss und Zahlungen
 
@@ -116,10 +117,11 @@ Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
       nach Abschluss automatisch auf `isPaid` setzen. Der direkte Listen-Status-
       Button ist dafür entfallen. (FR-5.4)
 
-<!-- - [ ] Abschluss über **alle** Oberflächen gegen ungültige Bon-Summen und
-      fehlgeschlagene Abrechnungsdaten absichern und serverseitig prüfen: In der
-      Listendetailansicht gibt es eine Abrechnungssperre, die Listenübersicht hat
-      einen separaten Abschlussweg. (FR-3.4.1/FR-5.1) -->
+- [x] Abschluss über Listenübersicht und Listendetail gegen ungültige
+      Abrechnungsdaten absichern; die Abrechnungs-RPC prüft die Werte zusätzlich
+      serverseitig. (FR-3.4.1/FR-5.1;
+      [Listenansicht](./src/pages/ExpenseLists/ExpenseLists.tsx),
+      [Datenbankinformationen](./supabase/DatabaseInformations.md))
 
 ## Architektur, Design und Dokumentation
 
@@ -130,35 +132,34 @@ Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
       ([UI-Komponenten](./src/components/ui/),
       [Gruppenverwaltung](./src/pages/GroupAdmin/GroupAdmin.tsx),
       [Listendetail](./src/pages/ExpenseListDetail/ExpenseListDetail.tsx))
-- [ ] Die tatsächliche Farbpalette mit dem Design-Regelwerk abgleichen:
-      `--brand-primary` ist derzeit `#0f766e` statt `#1f3b2d`, der Hintergrund
-      `whitesmoke` statt `#f5f6f2` und Karten sind nicht weiß.
+- [x] Türkisfarbene Markenpalette mit dem Design-Regelwerk abgleichen:
+      `--brand-primary` ist `#0f766e`, der Hintergrund `#f5f6f2` und Karten
+      sind weiß.
       ([Styles](./src/index.css), [Design](./DESIGN.md))
-- [ ] Mobile Darstellung, Scrollverhalten, Tastaturbedienung, Dialogfokus,
-      zugängliche Namen und Kontrast für relevante Zustände und Themes im Browser
-      prüfen. Aus statischem Code und Unit-Tests folgt keine vollständige
-      Accessibility- oder Responsive-Abnahme. (NFR-3.1, Design)
-- [ ] Fehlerbehandlung an Architekturvorgaben angleichen: Das Laden von
-      Aufteilungsregeln für die Sortierung unterdrückt Fehler; die
-      Berechtigungsabfrage in der Listenansicht setzt bei Fehler stillschweigend
-      `canClose` auf `false`.
-      ([Positions-Service](./src/services/itemService.ts),
-      [Listenansicht](./src/pages/ExpenseLists/ExpenseLists.tsx))
-- [ ] Die Architektur-Dokumentation an die tatsächlichen Kostenteiler-Routen
-      und Provider anpassen: Der allgemeine Überblick beschreibt noch devBoard;
-      auch der Hinweis auf `selectedList` in der Gruppenübersicht bildet das
-      Routing nicht vollständig ab. Allgemeine Regeln und Beispiele als solche
-      erhalten. ([Architektur](./ARCHITEKTUR.md), [App](./src/App.tsx))
-- [ ] Passwort-Recovery-Weiterleitung unter dem GitHub-Pages-Basispfad
-      überprüfen: Der Recovery-Service verwendet `window.location.origin`,
-      während andere Auth-Weiterleitungen einen projektspezifischen Pfad
-      berücksichtigen. ([Auth-Service](./src/services/authService.ts))
-- [ ] Zwei `react-hooks/exhaustive-deps`-Warnungen in
-      [Listendetail](./src/pages/ExpenseListDetail/ExpenseListDetail.tsx) prüfen;
-      die Build-Warnung zum über 500 kB großen JavaScript-Chunk auf mögliche
-      Aufteilung untersuchen.
-- [ ] Weitere UI- und Integrationstests für Gruppenverwaltung, Kontakte,
-      Einladungen, Rechte und die noch offenen Abläufe ergänzen.
+- [x] Begrenzter Browser-Smoke-Test bei 375 × 667: Login und Registrierung
+      ohne horizontales Überlaufen, vertikales Scrollen möglich; Primärbutton-
+      Kontrast im dunklen Theme 5,47:1. Dialogfokus beim Öffnen und Rückkehr zum
+      Auslöser nach Escape sind automatisiert geprüft.
+- [ ] Vollständige manuelle Responsive- und Accessibility-Abnahme aller
+      geschützten Ansichten, Zustände und Themes. Ohne verbundenes Supabase-
+      Projekt konnten diese Flows im Browser nicht geprüft werden. (NFR-3.1,
+      Design)
+- [x] Fehler beim Laden von Aufteilungsregeln sichtbar machen, ohne die
+      Positionsliste zu blockieren.
+      ([Listendetail](./src/pages/ExpenseListDetail/ExpenseListDetail.tsx))
+- [x] Fehler der Berechtigungsabfrage in der Listenansicht werden sichtbar
+      angezeigt; bei einem Fehler bleibt der Abschluss gesperrt.
+      ([Listenansicht](./src/pages/ExpenseLists/ExpenseLists.tsx))
+- [x] Architektur-Dokumentation an die tatsächlichen Kostenteiler-Routen und
+      Provider angepasst; veraltete Routing-Annahmen entfernt.
+      ([Architektur](./ARCHITEKTUR.md), [App](./src/App.tsx))
+- [x] Passwort-Recovery verwendet denselben Redirect-Helper wie die anderen
+      Auth-Flows und berücksichtigt den GitHub-Pages-Basispfad.
+      ([Auth-Service](./src/services/authService.ts))
+- [x] Lint-Fehler behoben und Build-Chunks aufgeteilt; keine Chunk-Warnung über
+      500 kB mehr.
+- [x] UI- und Integrationstests für Gruppenverwaltung, Kontakte, Einladungen,
+      Rechte, Fehlerfälle und Fokusverhalten ergänzt.
 
 ## Nice to Have
 
@@ -170,14 +171,19 @@ Grundlage: [Anwendungs-Regelwerk](./APP_REQUIREMENT.md),
       noch nicht nachgewiesen.
       ([Positions-Service](./src/services/itemService.ts),
       [Belegvorschau](./src/pages/ExpenseListDetail/ReceiptPreview.tsx))
-- [ ] Dateitypen abstimmen: Die Dateiauswahl akzeptiert PDF, der Upload-Service
-      weist Nicht-Bilddateien ab. ([Listendetail](./src/pages/ExpenseListDetail/ExpenseListDetail.tsx),
+- [x] Dateitypen zwischen Auswahl und Upload abstimmen: Beide akzeptieren
+      PNG, JPEG und WebP; PDF wird nicht zum Upload angeboten.
+      ([Listendetail](./src/pages/ExpenseListDetail/ExpenseListDetail.tsx),
       [Positions-Service](./src/services/itemService.ts))
-- [ ] Ladefehler der Belegvorschau von „keine Datei vorhanden“ unterscheiden;
-      der Service gibt derzeit auch bei Fehlern `null` zurück.
-      ([Positions-Service](./src/services/itemService.ts),
+- [x] Ladefehler der Belegvorschau von „keine Datei vorhanden“ unterscheiden:
+      Ladefehler werden angezeigt; fehlende Dateien (404) gelten als nicht
+      vorhanden. ([Positions-Service](./src/services/itemService.ts),
       [Belegvorschau](./src/pages/ExpenseListDetail/ReceiptPreview.tsx))
-- [ ] Verständliche Meldung prüfen/ergänzen, wenn ein Mitglied wegen bestehender
-      Positionen nicht entfernt werden kann.
-- [ ] Deutsche Datenbankfehlermeldungen für bislang nicht abgedeckte Bereiche
-      schrittweise vereinheitlichen. ([Fehlermeldungen](./src/lib/errorMessage.ts))
+- [x] Verständliche Meldungen für bekannte Datenbankfehler, die das Entfernen
+      eines Mitglieds wegen bestehender Positionen verhindern, ergänzt und
+      getestet. ([Fehlermeldungen](./src/lib/errorMessage.ts),
+      [Gruppenverwaltungstests](./src/pages/GroupAdmin/GroupAdmin.test.tsx))
+- [x] Weitere bekannte Fehler aus Listen-, Positions-, Abrechnungs- und
+      Belegabläufen auf deutsche Meldungen abgebildet und getestet.
+      Unbekannte Backend-Fehler bleiben zur Diagnose unverändert sichtbar.
+      ([Fehlermeldungen](./src/lib/errorMessage.ts))

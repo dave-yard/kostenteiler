@@ -1,138 +1,59 @@
 import {
   createBrowserRouter,
   RouterProvider,
-  Outlet,
   Navigate,
-  useNavigate,
 } from "react-router-dom"
-import { AuthScreen } from "@/components/AuthScreen"
+import { lazy, Suspense } from "react"
 import { useAuth } from "@/components/contexts/AuthContext"
-import { ExpenseListProvider } from "@/components/contexts/ExpenseListContext"
-import { ExpenseListsPage } from "./pages/ExpenseLists/ExpenseListsPage"
-import { GroupOverviewProvider } from "@/components/contexts/GroupOverviewContext"
-import { GroupOverview } from "@/pages/GroupOverview/GroupOverview"
-import { PasswordRecovery } from "@/pages/PasswordRecovery/PasswordRecovery"
-import { PersonalContacts } from "@/pages/PersonalContacts/PersonalContacts"
-import { useState } from "react"
-import { CircleDollarSign, ContactRound, Home, LogOut } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { ExpenseListDetailPage } from "./pages/ExpenseListDetail/ExpenseListDetailPage"
-import { GroupAdminPage } from "./pages/GroupAdmin/GroupAdminPage"
 
-// Geschütztes Layout für eingeloggte Bereiche
-function AuthenticatedLayout() {
-  const navigate = useNavigate()
-  const [isSigningOut, setIsSigningOut] = useState(false)
-  const [signOutError, setSignOutError] = useState<string | null>(null)
+const AuthenticatedLayout = lazy(() =>
+  import("@/components/AuthenticatedLayout").then((module) => ({
+    default: module.AuthenticatedLayout,
+  }))
+)
+const AuthScreen = lazy(() =>
+  import("@/components/AuthScreen").then((module) => ({
+    default: module.AuthScreen,
+  }))
+)
+const ExpenseListsPage = lazy(() =>
+  import("./pages/ExpenseLists/ExpenseListsPage").then((module) => ({
+    default: module.ExpenseListsPage,
+  }))
+)
+const GroupOverview = lazy(() =>
+  import("@/pages/GroupOverview/GroupOverview").then((module) => ({
+    default: module.GroupOverview,
+  }))
+)
+const PasswordRecovery = lazy(() =>
+  import("@/pages/PasswordRecovery/PasswordRecovery").then((module) => ({
+    default: module.PasswordRecovery,
+  }))
+)
+const PersonalContacts = lazy(() =>
+  import("@/pages/PersonalContacts/PersonalContacts").then((module) => ({
+    default: module.PersonalContacts,
+  }))
+)
+const ExpenseListDetailPage = lazy(() =>
+  import("./pages/ExpenseListDetail/ExpenseListDetailPage").then((module) => ({
+    default: module.ExpenseListDetailPage,
+  }))
+)
+const GroupAdminPage = lazy(() =>
+  import("./pages/GroupAdmin/GroupAdminPage").then((module) => ({
+    default: module.GroupAdminPage,
+  }))
+)
 
-  const { session, signOut } = useAuth()
-  if (!session) {
-    return <Navigate to="/auth" replace />
-  }
-
-  function getErrorMessage(error: unknown) {
-    return error instanceof Error
-      ? error.message
-      : "Die Aktion ist fehlgeschlagen. Bitte versuche es erneut."
-  }
-
-  async function handleSignOut() {
-    setSignOutError(null)
-    setIsSigningOut(true)
-
-    try {
-      await signOut()
-    } catch (error) {
-      setSignOutError(getErrorMessage(error))
-    } finally {
-      setIsSigningOut(false)
-    }
-  }
-
+function AppLoading() {
   return (
-    <GroupOverviewProvider key={session.user.id}>
-      <ExpenseListProvider>
-        <main className="flex min-h-dvh flex-col bg-app-bg text-foreground">
-          <header className="z-20 shrink-0 border-b border-black/5 bg-brand-primary backdrop-blur">
-            <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      aria-label="Navigation öffnen"
-                      className="h-9 gap-2.5 rounded-full border border-white/40 bg-brand-primary px-3 py-1 text-primary-foreground shadow-sm transition-colors hover:bg-brand-primary-hover hover:text-primary-foreground"
-                      type="button"
-                      variant="ghost"
-                    />
-                  }
-                >
-                  <span className="text-primary-foreground] flex size-6 items-center justify-center rounded-full">
-                    <CircleDollarSign aria-hidden="true" className="size-3.5" />
-                  </span>
-                  <span className="font-semibold tracking-tight">
-                    Kostenteiler
-                  </span>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent aria-label="Hauptnavigation">
-                  <DropdownMenuItem
-                    className="h-11 w-full justify-start gap-3 rounded-xl text-brand-text"
-                    onClick={() => navigate("/")}
-                  >
-                    <Home aria-hidden="true" className="size-4" />
-                    Gruppen
-                  </DropdownMenuItem>
-                  <div
-                    aria-hidden="true"
-                    className="my-1 border-t border-border"
-                  />
-                  <DropdownMenuItem
-                    className="h-11 w-full justify-start gap-3 rounded-xl text-brand-text"
-                    onClick={() => navigate("/contacts")}
-                  >
-                    <ContactRound aria-hidden="true" className="size-4" />
-                    Freundesliste
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <div className="flex items-center gap-2 text-sm text-primary-foreground">
-                <span className="hidden max-w-48 truncate sm:inline">
-                  {session?.user.email ?? "Angemeldet"}
-                </span>
-                <Button
-                  aria-label="Abmelden"
-                  className="ml-1 rounded-xl bg-transparent"
-                  disabled={isSigningOut}
-                  onClick={handleSignOut}
-                  variant="outline"
-                >
-                  <LogOut aria-hidden="true" className="size-4" />
-                  <span className="hidden sm:inline">Abmelden</span>
-                </Button>
-              </div>
-            </div>
-          </header>
-          {signOutError && (
-            <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6">
-              <p
-                className="border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger-text"
-                role="alert"
-              >
-                {signOutError}
-              </p>
-            </div>
-          )}
-          <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-0 py-0 sm:px-6 sm:py-8">
-            <Outlet />
-          </div>
-        </main>{" "}
-      </ExpenseListProvider>
-    </GroupOverviewProvider>
+    <main className="flex min-h-svh items-center justify-center bg-app-bg">
+      <p className="text-sm text-muted-foreground" role="status">
+        Ansicht wird geladen ...
+      </p>
+    </main>
   )
 }
 
@@ -196,11 +117,19 @@ export function App() {
   const { isLoading, isPasswordRecovery, configurationError } = useAuth()
 
   if (configurationError) {
-    return <AuthScreen />
+    return (
+      <Suspense fallback={<AppLoading />}>
+        <AuthScreen />
+      </Suspense>
+    )
   }
 
   if (isPasswordRecovery) {
-    return <PasswordRecovery />
+    return (
+      <Suspense fallback={<AppLoading />}>
+        <PasswordRecovery />
+      </Suspense>
+    )
   }
 
   if (isLoading) {
@@ -213,7 +142,11 @@ export function App() {
     )
   }
 
-  return <RouterProvider router={router} />
+  return (
+    <Suspense fallback={<AppLoading />}>
+      <RouterProvider router={router} />
+    </Suspense>
+  )
 }
 
 export default App

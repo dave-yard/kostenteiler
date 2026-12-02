@@ -35,6 +35,7 @@ const member: GroupMember = {
 const addGroupMember = vi.fn()
 const setGroupSplitDefault = vi.fn()
 const archiveGroup = vi.fn()
+const updateGroupMemberPermissions = vi.fn()
 
 beforeEach(() => {
   vi.mocked(useGroupOverview).mockReturnValue({
@@ -49,12 +50,14 @@ beforeEach(() => {
       ]),
     addGroupMember,
     setGroupSplitDefault,
+    updateGroupMemberPermissions,
     archiveGroup,
     refreshGroups: vi.fn().mockResolvedValue(undefined),
   } as never)
   addGroupMember.mockResolvedValue(undefined)
   setGroupSplitDefault.mockResolvedValue(undefined)
   archiveGroup.mockResolvedValue(undefined)
+  updateGroupMemberPermissions.mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -215,6 +218,40 @@ describe("GroupAdmin Controls", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Eine betroffene Position ist negativ"
     )
+  })
+
+  it("speichert die einzeln freigegebenen Mitgliederrechte", async () => {
+    const regularMember: GroupMember = {
+      ...member,
+      role: "member",
+      canCreateItems: false,
+    }
+    vi.mocked(useGroupOverview).mockReturnValue({
+      groups: [group],
+      loadError: null,
+      getGroupMembers: vi.fn().mockResolvedValue([regularMember]),
+      getGroupSplitDefault: vi.fn().mockResolvedValue({ mode: "equal" }),
+      getMyContacts: vi.fn().mockResolvedValue([]),
+      updateGroupMemberPermissions,
+      refreshGroups: vi.fn().mockResolvedValue(undefined),
+    } as never)
+
+    const user = userEvent.setup()
+    render(<GroupAdmin group={group} onBack={vi.fn()} />)
+    await screen.findByText("Anna")
+    await user.click(screen.getByRole("button", { name: /Freigegebene Rechte/ }))
+    await user.click(screen.getByRole("checkbox", { name: "Positionen anlegen" }))
+    await user.click(await screen.findByRole("button", { name: "Rechte speichern" }))
+
+    await waitFor(() => {
+      expect(updateGroupMemberPermissions).toHaveBeenCalledWith("m1", {
+        canCreateItems: true,
+        canEditItems: true,
+        canDeleteItems: true,
+        canEditSplits: true,
+        canCloseLists: true,
+      })
+    })
   })
 
   it("passt bei zwei Personen den Prozentwert des anderen automatisch an und deaktiviert Speichern bei Abweichung", async () => {

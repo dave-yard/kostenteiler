@@ -1036,23 +1036,25 @@ export function ExpenseListDetail({
           </div>
         </div>
 
-        <ExpenseItemDialog
-          open={isDialogOpen}
-          onClose={closeDialog}
-          onSuccess={handleDialogSuccess}
-          listId={list.id}
-          editingItem={editingItem}
-          parentItem={dialogParent}
-          items={items}
-          members={members}
-          groupDefaultSplitRule={groupDefaultSplitRule}
-          canEditSplits={canEditSplits}
-          currentMemberId={result?.access?.currentMemberId ?? null}
-          groupId={group.id}
-          isAdmin={group.currentUserIsAdmin && !group.archivedAt}
-          canTransfer={canEditItems}
-          onTransferSuccess={handleItemTransferSuccess}
-        />
+        {isDialogOpen && (
+          <ExpenseItemDialog
+            open
+            onClose={closeDialog}
+            onSuccess={handleDialogSuccess}
+            listId={list.id}
+            editingItem={editingItem}
+            parentItem={dialogParent}
+            items={items}
+            members={members}
+            groupDefaultSplitRule={groupDefaultSplitRule}
+            canEditSplits={canEditSplits}
+            currentMemberId={result?.access?.currentMemberId ?? null}
+            groupId={group.id}
+            isAdmin={group.currentUserIsAdmin && !group.archivedAt}
+            canTransfer={canEditItems}
+            onTransferSuccess={handleItemTransferSuccess}
+          />
+        )}
         <DeleteExpenseItemDialog
           item={deletingItem}
           onClose={() => setDeletingItem(null)}

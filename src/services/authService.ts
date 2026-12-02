@@ -78,7 +78,7 @@ export async function sendPasswordRecoveryEmail(email: string) {
   const { error } = await getSupabaseClient().auth.resetPasswordForEmail(
     email,
     {
-      redirectTo: window.location.origin,
+      redirectTo: getEmailRedirectUrl(),
     }
   )
 

@@ -16,4 +16,20 @@ export default defineConfig({
   test: {
     environment: "jsdom",
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor",
+              test: /node_modules[\\/]/,
+              minSize: 30 * 1024,
+              maxSize: 400 * 1024,
+            },
+          ],
+        },
+      },
+    },
+  },
 })

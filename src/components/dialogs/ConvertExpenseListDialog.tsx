@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 import { LoaderCircle, X } from "lucide-react"
 import { useExpenseLists } from "@/components/contexts/ExpenseListContext"
 import { Button } from "@/components/ui/button"
@@ -45,17 +45,6 @@ export function ConvertExpenseListDialog({
   const [autoClose, setAutoClose] = useState(list.autoClose ?? false)
   const [isUpdating, setIsUpdating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const initialTarget: ExpenseListType =
-      (list.listType ?? "one_off") === "recurring" ? "one_off" : "recurring"
-    setTargetType(initialTarget)
-    setInterval(list.interval ?? "monthly")
-    setDayOfMonth(list.dayOfMonth ?? new Date().getDate())
-    setAutoClose(list.autoClose ?? false)
-    setError(null)
-  }, [open, list])
 
   function handleClose() {
     if (!isUpdating) {

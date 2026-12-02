@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { getSupabaseClient } from "@/lib/supabase"
 import {
   sendMagicLink,
@@ -32,6 +32,10 @@ beforeEach(() => {
   auth.signUp.mockResolvedValue({ data: { session: null }, error: null })
   auth.resetPasswordForEmail.mockResolvedValue({ error: null })
   auth.updateUser.mockResolvedValue({ error: null })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe("authService", () => {
@@ -103,7 +107,23 @@ describe("authService", () => {
 
     expect(auth.resetPasswordForEmail).toHaveBeenCalledWith(
       "person@example.com",
-      { redirectTo: window.location.origin }
+      { redirectTo: `${window.location.origin}/` }
+    )
+  })
+
+  it("uses the GitHub Pages base path for password recovery", async () => {
+    vi.stubGlobal("window", {
+      location: {
+        hostname: "dave-yard.github.io",
+        origin: "https://dave-yard.github.io",
+      },
+    })
+
+    await sendPasswordRecoveryEmail("person@example.com")
+
+    expect(auth.resetPasswordForEmail).toHaveBeenCalledWith(
+      "person@example.com",
+      { redirectTo: "https://dave-yard.github.io/kostenteiler/" }
     )
   })
 

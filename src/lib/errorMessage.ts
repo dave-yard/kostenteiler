@@ -1,9 +1,12 @@
 const databaseMessages: Record<string, string> = {
+  "Authentication required.":
+    "Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.",
   "Expense list status is not open":
     "Die Datenbank zeigt die Liste nicht als offen. Bitte lade die Liste neu oder prüfe den aktuellen Listenstatus.",
   "Items can only be changed on open expense lists.":
     "Die Position kann nur in einer offenen Liste angelegt oder geändert werden.",
   "The expense list does not exist.": "Die Ausgabenliste gibt es nicht mehr.",
+  "Expense list not found.": "Die Ausgabenliste wurde nicht gefunden.",
   "Receipt item not found.": "Der Bonkopf wurde nicht gefunden.",
   "The item is not a receipt.": "Die Position ist kein Bon.",
   "The item is not a receipt header.": "Die Position ist kein Bonkopf.",
@@ -13,6 +16,10 @@ const databaseMessages: Record<string, string> = {
     "Der Belegpfad ist ungültig. Bitte versuche den Upload erneut.",
   "A different file is already linked to this receipt.":
     "Für diesen Bon ist bereits eine andere Datei gespeichert.",
+  "Invalid receipt storage path.":
+    "Der Speicherpfad des Belegs ist ungültig. Bitte lade den Beleg erneut hoch.",
+  "The receipt is currently being processed.":
+    "Der Bon wird gerade verarbeitet. Bitte warte, bevor du es erneut versuchst.",
   "The receipt is not waiting for an upload.":
     "Der Bon wartet nicht mehr auf einen Upload.",
   "The receipt cannot be processed from its current status.":
@@ -25,6 +32,14 @@ const databaseMessages: Record<string, string> = {
     "Die Belegverarbeitung ist nicht mehr aktiv. Bitte lade den Bonstatus neu.",
   "A receipt requiring review must not have a saved amount.":
     "Der Bon benötigt eine Prüfung, bevor ein Betrag gespeichert werden kann.",
+  "A receipt requiring review is not a manual override.":
+    "Ein Bon mit Prüfbedarf kann nicht durch eine manuelle Betragseingabe ersetzt werden.",
+  "A receipt with a saved amount must be previewed, not replaced.":
+    "Ein Bon mit gespeichertem Betrag muss erst geprüft werden, bevor der Betrag ersetzt wird.",
+  "Receipt sub-items must be an array.":
+    "Die Bon-Unterpositionen haben ein ungültiges Format.",
+  "Receipt sub-items are invalid.":
+    "Die Bon-Unterpositionen enthalten ungültige Angaben.",
   "The receipt cannot be completed manually from its current status.":
     "Der Betrag kann für diesen Bon in seinem aktuellen Status nicht manuell gespeichert werden.",
   "A manual receipt amount requires explicit confirmation before replacement.":

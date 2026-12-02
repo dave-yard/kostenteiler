@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react"
 import { LoaderCircle, X } from "lucide-react"
 import { useExpenseLists } from "@/components/contexts/ExpenseListContext"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -29,6 +36,46 @@ import type {
 } from "@/types/group"
 
 const splitPayerValue = "__split__"
+
+function getSplitDraft(
+  rule: ExpenseSplitRule,
+  members: GroupMember[]
+): {
+  mode: ExpenseSplitRule["mode"]
+  completeMemberId: string
+  splitInputs: Record<string, string>
+} {
+  if (rule.mode === "complete") {
+    return {
+      mode: rule.mode,
+      completeMemberId: rule.memberId,
+      splitInputs: {},
+    }
+  }
+
+  if (rule.mode === "percentage" || rule.mode === "fixed") {
+    const shares =
+      rule.mode === "percentage"
+        ? new Map(
+            rule.shares.map((share) => [share.memberId, share.basisPoints])
+          )
+        : new Map(
+            rule.shares.map((share) => [share.memberId, share.amountCents])
+          )
+    return {
+      mode: rule.mode,
+      completeMemberId: "",
+      splitInputs: Object.fromEntries(
+        members.map((member) => [
+          member.id,
+          ((shares.get(member.id) ?? 0) / 100).toFixed(2).replace(".", ","),
+        ])
+      ),
+    }
+  }
+
+  return { mode: rule.mode, completeMemberId: "", splitInputs: {} }
+}
 
 function areSplitRulesEqual(first: ExpenseSplitRule, second: ExpenseSplitRule) {
   if (first.mode !== second.mode) {
@@ -158,22 +205,55 @@ export function ExpenseItemDialog({
   const { createExpenseItem, updateExpenseItem, getExpenseItemSplitRule } =
     useExpenseLists()
 
-  const [itemName, setItemName] = useState("")
-  const [amountText, setAmountText] = useState("")
-  const [comment, setComment] = useState("")
-  const [itemDateText, setItemDateText] = useState("")
-  const [isReceiptDraft, setIsReceiptDraft] = useState(false)
-  const [paidByMemberId, setPaidByMemberId] = useState("")
+  const initialSplitDraft = getSplitDraft(groupDefaultSplitRule, members)
+  const [itemName, setItemName] = useState(editingItem?.name ?? "")
+  const [amountText, setAmountText] = useState(
+    editingItem
+      ? (editingItem.amountCents / 100).toFixed(2).replace(".", ",")
+      : ""
+  )
+  const [comment, setComment] = useState(editingItem?.comment ?? "")
+  const [itemDateText, setItemDateText] = useState(() =>
+    isoToGermanDateTime(
+      editingItem?.item_date ?? new Date().toISOString()
+    )
+  )
+  const [isReceiptDraft, setIsReceiptDraft] = useState(
+    editingItem?.isReceipt ?? false
+  )
+  const [paidByMemberId, setPaidByMemberId] = useState(() => {
+    if (
+      editingItem?.isReceipt &&
+      (editingItem.isPayerAllocation === true ||
+        editingItem.paidByMemberId === null)
+    ) {
+      return splitPayerValue
+    }
+    return (
+      editingItem?.paidByMemberId ??
+      currentMemberId ??
+      members[0]?.id ??
+      ""
+    )
+  })
   const [customSplitMode, setCustomSplitMode] =
-    useState<ExpenseSplitRule["mode"]>("equal")
-  const [completeMemberId, setCompleteMemberId] = useState("")
-  const [splitInputs, setSplitInputs] = useState<Record<string, string>>({})
+    useState<ExpenseSplitRule["mode"]>(initialSplitDraft.mode)
+  const [completeMemberId, setCompleteMemberId] = useState(
+    initialSplitDraft.completeMemberId
+  )
+  const [splitInputs, setSplitInputs] = useState<Record<string, string>>(
+    initialSplitDraft.splitInputs
+  )
   const [isSaving, setIsSaving] = useState(false)
-  const [isLoadingSplitRule, setIsLoadingSplitRule] = useState(false)
+  const [isLoadingSplitRule, setIsLoadingSplitRule] = useState(
+    Boolean(editingItem)
+  )
   const [isTransferDialogOpen, setIsTransferDialogOpen] = useState(false)
   const [dialogError, setDialogError] = useState<string | null>(null)
   const lastEditedFixedMemberId = useRef<string | null>(null)
-  const [allocationSeed, setAllocationSeed] = useState("")
+  const [allocationSeed] = useState(
+    () => editingItem?.id ?? crypto.randomUUID()
+  )
 
   const dialogParentId = editingItem
     ? editingItem.parentItemId
@@ -192,38 +272,15 @@ export function ExpenseItemDialog({
     [members]
   )
 
-  function applySplitDraft(rule: ExpenseSplitRule) {
-    setCustomSplitMode(rule.mode)
-    if (rule.mode === "complete") {
-      setCompleteMemberId(rule.memberId)
-    } else if (rule.mode === "percentage") {
-      const shares = new Map(
-        rule.shares.map((share) => [share.memberId, share.basisPoints])
-      )
-      setSplitInputs(
-        Object.fromEntries(
-          members.map((member) => [
-            member.id,
-            ((shares.get(member.id) ?? 0) / 100).toFixed(2).replace(".", ","),
-          ])
-        )
-      )
-    } else if (rule.mode === "fixed") {
-      const shares = new Map(
-        rule.shares.map((share) => [share.memberId, share.amountCents])
-      )
-      setSplitInputs(
-        Object.fromEntries(
-          members.map((member) => [
-            member.id,
-            ((shares.get(member.id) ?? 0) / 100).toFixed(2).replace(".", ","),
-          ])
-        )
-      )
-    } else {
-      setSplitInputs({})
-    }
-  }
+  const applySplitDraft = useCallback(
+    (rule: ExpenseSplitRule) => {
+      const draft = getSplitDraft(rule, members)
+      setCustomSplitMode(draft.mode)
+      setCompleteMemberId(draft.completeMemberId)
+      setSplitInputs(draft.splitInputs)
+    },
+    [members]
+  )
 
   function changeCustomSplitMode(mode: ExpenseSplitRule["mode"]) {
     setCustomSplitMode(mode)
@@ -333,106 +390,80 @@ export function ExpenseItemDialog({
     })
   }
 
+  const editingItemId = editingItem?.id
+
   useEffect(() => {
-    if (!open) {
+    let isCurrent = true
+    if (!open || !editingItemId) {
       return
     }
-
-    let isCurrent = true
     lastEditedFixedMemberId.current = null
-    setAllocationSeed(editingItem?.id ?? crypto.randomUUID())
-    setItemName(editingItem?.name ?? "")
-    setComment(editingItem?.comment ?? "")
-    setAmountText(
-      editingItem
-        ? (editingItem.amountCents / 100).toFixed(2).replace(".", ",")
-        : ""
-    )
-    setItemDateText(
-      isoToGermanDateTime(editingItem?.item_date ?? new Date().toISOString())
-    )
-    setIsReceiptDraft(editingItem?.isReceipt ?? false)
-    setPaidByMemberId(
-      editingItem?.isReceipt &&
-        (editingItem.isPayerAllocation === true ||
-          editingItem.paidByMemberId === null)
-        ? splitPayerValue
-        : (editingItem?.paidByMemberId ??
-            currentMemberId ??
-            members[0]?.id ??
-            "")
-    )
-    setDialogError(null)
-
-    applySplitDraft(groupDefaultSplitRule ?? { mode: "equal" })
-
-    if (editingItem) {
-      setIsLoadingSplitRule(true)
-      void Promise.resolve(getExpenseItemSplitRule(editingItem.id))
-        .then((savedRule) => {
-          if (!isCurrent) return
-          if (savedRule) {
-            applySplitDraft(savedRule)
-          }
-        })
-        .catch((error: unknown) => {
-          if (!isCurrent) return
-          setDialogError(getActionErrorMessage(error))
-        })
-        .finally(() => {
-          if (!isCurrent) return
-          setIsLoadingSplitRule(false)
-        })
-    }
+    void Promise.resolve(getExpenseItemSplitRule(editingItemId))
+      .then((savedRule) => {
+        if (!isCurrent) return
+        if (savedRule) {
+          applySplitDraft(savedRule)
+        }
+      })
+      .catch((error: unknown) => {
+        if (!isCurrent) return
+        setDialogError(getActionErrorMessage(error))
+      })
+      .finally(() => {
+        if (!isCurrent) return
+        setIsLoadingSplitRule(false)
+      })
 
     return () => {
       isCurrent = false
     }
   }, [
     open,
-    editingItem,
-    parentItem,
-    currentMemberId,
-    members,
-    groupDefaultSplitRule,
+    editingItemId,
     getExpenseItemSplitRule,
+    applySplitDraft,
   ])
 
   const amountForPreview = parseSignedAmountToCents(amountText)
-  let previewRule: ExpenseSplitRule | null = null
-  if (customSplitMode === "equal") {
-    previewRule = { mode: "equal" }
-  } else if (customSplitMode === "complete") {
-    previewRule = { mode: "complete", memberId: completeMemberId }
-  } else if (customSplitMode === "percentage") {
-    const shares = members.map((member) => ({
-      memberId: member.id,
-      basisPoints: parsePercentageToBasisPoints(splitInputs[member.id] ?? ""),
-    }))
-    previewRule = shares.some((share) => share.basisPoints === null)
-      ? null
-      : {
-          mode: "percentage",
-          shares: shares.filter(
-            (share): share is { memberId: string; basisPoints: number } =>
-              share.basisPoints !== null
-          ),
-        }
-  } else {
+  const previewRule = (() => {
+    if (customSplitMode === "equal") {
+      return { mode: "equal" } as const
+    }
+    if (customSplitMode === "complete") {
+      return { mode: "complete", memberId: completeMemberId } as const
+    }
+    if (customSplitMode === "percentage") {
+      const shares = members.map((member) => ({
+        memberId: member.id,
+        basisPoints: parsePercentageToBasisPoints(
+          splitInputs[member.id] ?? ""
+        ),
+      }))
+      return shares.some((share) => share.basisPoints === null)
+        ? null
+        : {
+            mode: "percentage" as const,
+            shares: shares.filter(
+              (share): share is { memberId: string; basisPoints: number } =>
+                share.basisPoints !== null
+            ),
+          }
+    }
+
     const shares = members.map((member) => ({
       memberId: member.id,
       amountCents: parseNonNegativeCents(splitInputs[member.id] ?? ""),
     }))
-    previewRule = shares.some((share) => share.amountCents === null)
+    return shares.some((share) => share.amountCents === null)
       ? null
       : {
-          mode: "fixed",
+          mode: "fixed" as const,
           shares: shares.filter(
             (share): share is { memberId: string; amountCents: number } =>
               share.amountCents !== null
           ),
         }
-  }
+  })()
 
   const isPercentageSumValid = useMemo(() => {
     if (!canEditSplits || customSplitMode !== "percentage") {

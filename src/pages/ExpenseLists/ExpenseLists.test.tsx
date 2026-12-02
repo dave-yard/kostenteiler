@@ -74,8 +74,14 @@ function ExpenseListsHarness({ group: selectedGroup }: { group: Group }) {
   )
 }
 
-function renderExpenseLists(selectedGroup = group) {
-  canCloseExpenseLists.mockResolvedValue(selectedGroup.currentUserIsAdmin)
+function renderExpenseLists(
+  selectedGroup = group,
+  closePermissionRequest?: Promise<boolean>
+) {
+  canCloseExpenseLists.mockReturnValue(
+    closePermissionRequest ??
+      Promise.resolve(selectedGroup.currentUserIsAdmin)
+  )
   vi.mocked(useExpenseLists).mockReturnValue({
     getExpenseLists,
     createExpenseList,
@@ -174,9 +180,10 @@ describe("ExpenseLists", () => {
     createExpenseList.mockResolvedValue("list-open")
     renderExpenseLists()
 
-    await user.click(
-      screen.getByRole("button", { name: "Neue Ausgabenliste hinzufügen" })
-    )
+    const openButton = screen.getByRole("button", {
+      name: "Neue Ausgabenliste hinzufügen",
+    })
+    await user.click(openButton)
     await user.type(
       screen.getByRole("textbox", { name: "Name der neuen Ausgabenliste" }),
       "  Wocheneinkauf  "
@@ -256,10 +263,14 @@ describe("ExpenseLists", () => {
     getExpenseLists.mockResolvedValue([openList])
     renderExpenseLists()
 
-    await user.click(await screen.findByRole("button", { name: "Abschließen" }))
+    const closeButton = await screen.findByRole("button", {
+      name: "Abschließen",
+    })
+    await user.click(closeButton)
     await user.click(screen.getByRole("button", { name: "Abbrechen" }))
 
     expect(completeExpenseList).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(closeButton)
   })
 
   it("offers no direct paid action for completed or paid lists", async () => {
@@ -301,6 +312,24 @@ describe("ExpenseLists", () => {
 
     await screen.findByRole("heading", { name: "Wocheneinkauf" })
     expect(screen.queryByRole("button", { name: "Abschließen" })).toBeNull()
+  })
+
+  it("surfaces close-permission lookup errors and keeps closing disabled", async () => {
+    getExpenseLists.mockResolvedValue([openList])
+    renderExpenseLists(
+      group,
+      Promise.reject(new Error("Berechtigungsprüfung fehlgeschlagen"))
+    )
+
+    expect(
+      await screen.findByText(/Berechtigung nicht geprüft werden konnte/)
+    ).toBeTruthy()
+    expect(
+      screen.getByRole("alert").textContent
+    ).toContain("Berechtigungsprüfung fehlgeschlagen")
+    expect(
+      screen.queryByRole("button", { name: "Abschließen" })
+    ).toBeNull()
   })
 
   it("does not offer list creation to non-admin members", async () => {
@@ -383,15 +412,20 @@ describe("ExpenseLists", () => {
     renderExpenseLists()
 
     await screen.findByRole("heading", { name: "Wocheneinkauf" })
-    await user.click(
-      screen.getByRole("button", { name: "Neue Ausgabenliste hinzufügen" })
-    )
+    const openButton = screen.getByRole("button", {
+      name: "Neue Ausgabenliste hinzufügen",
+    })
+    await user.click(openButton)
 
     expect(
       screen.getByRole("dialog", { name: "Neue Ausgabenliste" })
     ).toBeTruthy()
+    expect(document.activeElement).toBe(
+      screen.getByRole("textbox", { name: "Name der neuen Ausgabenliste" })
+    )
     await user.keyboard("{Escape}")
     expect(screen.queryByRole("dialog")).toBeNull()
+    expect(document.activeElement).toBe(openButton)
     expect(screen.getByRole("heading", { name: "Wocheneinkauf" })).toBeTruthy()
   })
 

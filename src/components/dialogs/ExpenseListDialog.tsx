@@ -1,4 +1,4 @@
-﻿import { useState, type FormEvent } from "react"
+import { useState, type FormEvent, type RefObject } from "react"
 import { LoaderCircle, X } from "lucide-react"
 import { useExpenseLists } from "@/components/contexts/ExpenseListContext"
 import { Button } from "@/components/ui/button"
@@ -19,6 +19,7 @@ export interface ExpenseListDialogProps {
   onClose: () => void
   onSuccess: (message: string) => void
   groupId: string
+  finalFocusRef?: RefObject<HTMLElement | null>
 }
 
 export function ExpenseListDialog({
@@ -26,6 +27,7 @@ export function ExpenseListDialog({
   onClose,
   onSuccess,
   groupId,
+  finalFocusRef,
 }: ExpenseListDialogProps) {
   const { createExpenseList } = useExpenseLists()
   const [listName, setListName] = useState("")
@@ -91,7 +93,7 @@ export function ExpenseListDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" finalFocus={finalFocusRef}>
         <div className="flex items-start justify-between gap-4">
           <div>
             <DialogTitle className="text-lg font-semibold">

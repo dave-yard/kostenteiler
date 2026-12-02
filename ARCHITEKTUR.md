@@ -1,6 +1,6 @@
 # Architektur-Regelwerk für React-Anwendungen
 
-Dieses Dokument beschreibt die Architektur von **devBoard** und hält die Regeln fest, nach denen neue Funktionen aufgebaut werden sollen. Es ist zugleich als Vorlage für neue Anwendungen mit einem anderen fachlichen Thema gedacht: Das Thema und die Domänenbegriffe ändern sich, die Trennung der Zuständigkeiten, der Datenfluss und die Context-/Provider-Muster bleiben grundsätzlich gleich.
+Dieses Dokument beschreibt die Architektur der **Kostenteiler**-Anwendung und hält die Regeln fest, nach denen neue Funktionen aufgebaut werden sollen. Die allgemeinen Regeln und Beispiele bleiben auf andere Domänen übertragbar; die folgende Übersicht beschreibt jedoch die tatsächlich vorhandene Anwendung.
 
 ## 1. Architekturziele
 
@@ -18,58 +18,62 @@ Dieses Dokument beschreibt die Architektur von **devBoard** und hält die Regeln
 
 ```text
 src/
-  App.tsx                         # Provider-Komposition und Routen
-  Layout.tsx                      # gemeinsamer Navigationsrahmen mit Outlet
-  main.tsx                        # React-Einstiegspunkt, StrictMode, CSS
+  App.tsx                         # Routen, Auth-Gates und geschütztes Layout
+  main.tsx                        # Theme-/Auth-Provider und React-Einstieg
   components/
-    contexts/                     # globale und fachbereichsweite Zustände
-    dialogs/                      # zusammengesetzte Dialoge/Formulare
+    contexts/                     # Auth, Gruppenübersicht und Ausgabenlisten
+    dialogs/                      # Formulare und fachliche Dialoge
     ui/                           # wiederverwendbare UI-Bausteine
-    AuthScreen.tsx                # nicht angemeldeter Zustand
-    theme-provider.tsx            # Theme-Zustand
+    AuthScreen.tsx                # Anmeldung und Registrierung
+    theme-provider.tsx            # Hell-/Dunkel-Theme
   pages/
-    BoardOverview/                # Übersichtsroute
-    BoardDetail/                  # dynamische Detailroute
-    Profile/                      # Profilroute
+    GroupOverview/                # Gruppenübersicht
+    GroupAdmin/                   # Gruppen- und Mitgliederverwaltung
+    ExpenseLists/                 # Listen einer Gruppe
+    ExpenseListDetail/            # Positionen und Abrechnung
+    PersonalContacts/             # private Freundesliste
+    PasswordRecovery/             # Passwort-Recovery
   services/                       # Supabase-Abfragen und Mutationen
   types/                          # Frontend-Domänen- und DB-Typen
   lib/
     supabase.ts                   # zentraler, einmalig erzeugter Client
-    utils.ts                      # technische Hilfsfunktionen
+    errorMessage.ts               # deutsche Aktions-/Datenbankfehler
+    money.ts                      # centbasierte Betragsfunktionen
 ```
 
 ### Laufzeit- und Datenfluss
 
 ```text
 main.tsx
-  └─ App
-      └─ ThemeProvider
-          └─ Tooltip.Provider
-              └─ AuthProvider
-                  └─ AuthenticatedApp
-                      ├─ lädt / prüft Authentifizierung
-                      ├─ ohne Session: AuthScreen
-                      └─ mit Session:
-                          └─ UserContextProvider
-                              └─ BoardOverviewProvider
-                                  └─ RouterProvider
-                                      └─ Layout
-                                          ├─ Navigation / Abmeldung
-                                          └─ Outlet
-                                              ├─ BoardOverview
-                                              ├─ Profile
-                                              └─ detail/:boardId
-                                                  ├─ Route-Loader lädt Columns
-                                                  └─ BoardDetailsProvider
-                                                      └─ BoardDetail
+  └─ ThemeProvider
+      └─ AuthProvider
+          └─ App
+              ├─ AuthScreen (Konfigurationsfehler)
+              ├─ PasswordRecovery (Recovery-Callback)
+              └─ RouterProvider
+                  ├─ /auth
+                  ├─ /recovery
+                  └─ AuthenticatedLayout (Session erforderlich)
+                      ├─ GroupOverviewProvider
+                      ├─ ExpenseListProvider
+                      ├─ Navigation / Abmeldung
+                      └─ Outlet
+                          ├─ /                         GroupOverview
+                          ├─ /contacts                 PersonalContacts
+                          ├─ /groups/:groupId/admin    GroupAdminPage
+                          ├─ /groups/:groupId          ExpenseListsPage
+                          └─ /groups/:groupId/lists/:listId
+                                                      ExpenseListDetailPage
 ```
 
 - `main.tsx` mountet die Anwendung und aktiviert `StrictMode`.
-- `App.tsx` setzt die Provider zusammen, definiert die Routen und entscheidet anhand der Authentifizierung, ob geschützte Datenkontexte überhaupt gemountet werden.
-- `Layout.tsx` stellt gemeinsame Navigation und `Outlet` bereit. Fachseiten bleiben dadurch unabhängig vom globalen Seitenrahmen.
-- Der Detail-Loader in `App.tsx` lädt die zum `boardId` gehörenden Spalten und Threads vor dem Rendern der Detailroute. Der `BoardDetailsProvider` verbindet diese Daten mit dem Boardtitel aus der Übersicht.
-- Authentifizierung, Nutzerprofile, Boardübersicht und Boarddetail haben getrennte Zustände: `AuthContext`, `UserContext`, `BoardOverviewContext` und `BoardDetailsContext`.
-- Fachseiten lesen und verändern Daten über diese Context-Hooks. Datenbankzugriffe liegen in `services/`.
+- `main.tsx` setzt `ThemeProvider` und `AuthProvider` um die Anwendung.
+- `App.tsx` behandelt Konfigurations- und Recovery-Zustände, definiert die Browser-Routen und mountet die geschützten Provider erst im authentifizierten Layout.
+- `AuthenticatedLayout` in `App.tsx` stellt Navigation, Abmeldung und `Outlet` bereit. Die Seiten werden als getrennte Routenmodule geladen.
+- `createBrowserRouter` verwendet `import.meta.env.BASE_URL` als Basis; die fachlichen Pfade sind `/`, `/contacts`, `/groups/:groupId/admin`, `/groups/:groupId` und `/groups/:groupId/lists/:listId` sowie die öffentlichen Pfade `/auth` und `/recovery`.
+- `GroupOverviewProvider` hält Gruppen- und Kontaktzustand; `ExpenseListProvider` bündelt Listen-, Positions- und Abrechnungsoperationen. Es gibt keinen `UserContext`, `BoardDetailsProvider` oder Route-Loader.
+- `GroupOverview` kann eine ausgewählte Liste lokal halten, aber der Detailbereich wird über die Listenroute mit `groupId` und `listId` adressiert; die URL ist die maßgebliche Navigation für Listen- und Detailseiten.
+- Fachseiten lesen und verändern Daten über ihre Context-Hooks. Datenbankzugriffe und externe Daten werden in `services/` gekapselt und in Frontend-Typen übersetzt.
 
 ## 3. Zuständigkeiten der Schichten
 

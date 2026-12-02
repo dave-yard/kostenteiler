@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   ArrowLeft,
   ChevronRight,
@@ -21,6 +21,12 @@ import type { ExpenseList, Group } from "@/types/group"
 interface ExpenseListsResult {
   requestKey: string
   lists: ExpenseList[] | null
+  errorMessage: string | null
+}
+
+interface ClosePermissionCheck {
+  requestKey: string
+  canClose: boolean
   errorMessage: string | null
 }
 
@@ -184,9 +190,12 @@ export function ExpenseLists({
   const [createSuccess, setCreateSuccess] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busyListId, setBusyListId] = useState<string | null>(null)
-  const [canClose, setCanClose] = useState(false)
+  const createListButtonRef = useRef<HTMLButtonElement>(null)
+  const [closePermissionCheck, setClosePermissionCheck] =
+    useState<ClosePermissionCheck | null>(null)
   const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const requestKey = `${group.id}:${includePaid}:${reloadNumber}:${groupDataRevision}`
+  const permissionRequestKey = `${group.id}:${group.archivedAt ?? ""}:${groupDataRevision}`
 
   useEffect(() => {
     let isCurrent = true
@@ -194,19 +203,32 @@ export function ExpenseLists({
     canCloseExpenseLists(group)
       .then((allowed) => {
         if (isCurrent) {
-          setCanClose(allowed && !group.archivedAt)
+          setClosePermissionCheck({
+            requestKey: permissionRequestKey,
+            canClose: allowed && !group.archivedAt,
+            errorMessage: null,
+          })
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (isCurrent) {
-          setCanClose(false)
+          setClosePermissionCheck({
+            requestKey: permissionRequestKey,
+            canClose: false,
+            errorMessage: getActionErrorMessage(error),
+          })
         }
       })
 
     return () => {
       isCurrent = false
     }
-  }, [canCloseExpenseLists, group, groupDataRevision])
+  }, [
+    canCloseExpenseLists,
+    group,
+    groupDataRevision,
+    permissionRequestKey,
+  ])
 
   useEffect(() => {
     let isCurrent = true
@@ -252,6 +274,13 @@ export function ExpenseLists({
   const isLoading = result?.requestKey !== requestKey
   const errorMessage = isLoading ? null : (result?.errorMessage ?? null)
   const lists = isLoading ? [] : (result?.lists ?? [])
+  const hasCurrentPermissionCheck =
+    closePermissionCheck?.requestKey === permissionRequestKey
+  const canClose =
+    hasCurrentPermissionCheck && closePermissionCheck.canClose
+  const closePermissionError = hasCurrentPermissionCheck
+    ? closePermissionCheck.errorMessage
+    : null
 
   async function handleStatusChange(list: ExpenseList) {
     const confirmed = await confirm(
@@ -311,6 +340,15 @@ export function ExpenseLists({
             wird nach sechs Monaten endgültig gelöscht.
           </p>
         )}
+        {closePermissionError && (
+          <p
+            className="mt-4 rounded-xl border border-danger-border bg-danger-bg px-4 py-3 text-sm text-danger-text"
+            role="alert"
+          >
+            Der Kassenabschluss ist vorübergehend deaktiviert, weil die
+            Berechtigung nicht geprüft werden konnte: {closePermissionError}
+          </p>
+        )}
 
         <div className="mt-7 flex items-center gap-3 border-b border-border pb-4">
           <label className="flex shrink-0 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
@@ -327,6 +365,7 @@ export function ExpenseLists({
             <Button
               aria-label="Neue Ausgabenliste hinzufügen"
               className="size-9 shrink-0 rounded-xl bg-brand-primary p-0 text-white hover:bg-brand-primary-hover"
+              ref={createListButtonRef}
               onClick={() => {
                 setIsCreateModalOpen(true)
                 setCreateSuccess(null)
@@ -343,6 +382,7 @@ export function ExpenseLists({
         open={Boolean(
           group.currentUserIsAdmin && !group.archivedAt && isCreateModalOpen
         )}
+        finalFocusRef={createListButtonRef}
         onClose={() => setIsCreateModalOpen(false)}
         onSuccess={(message) => {
           setIsCreateModalOpen(false)

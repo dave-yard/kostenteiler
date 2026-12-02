@@ -19,9 +19,9 @@ Berechtigungen richten sich weiterhin nach dem Anwendungs-Regelwerk.
 
 ## 2. Visuelle Sprache
 
-- Heller, leicht warmer Hintergrund mit dunklem Waldgrün als primärer
+- Heller, leicht warmer Hintergrund mit dunklem Türkis als primärer
   Markenfarbe.
-- Dezente Salbei- und Sandtöne setzen Akzente, ohne Informationen zu
+- Dezente Mint- und neutrale Sandtöne setzen Akzente, ohne Informationen zu
   überdecken.
 - Weiße Karten, feine Rahmen und weiche Schatten trennen Inhaltsbereiche.
 - Abgerundete Ecken und sparsame Linien vermitteln eine zugängliche, moderne
@@ -36,12 +36,12 @@ Berechtigungen richten sich weiterhin nach dem Anwendungs-Regelwerk.
 | Seitenhintergrund | Warmes Off-White | `#f5f6f2` |
 | Flächen und Karten | Weiß | `#ffffff` |
 | Haupttext | Dunkles Anthrazitgrün | `#20241f` |
-| Primärfarbe / Hauptaktionen | Waldgrün | `#1f3b2d` |
-| Primärfarbe Hover | Helleres Waldgrün | `#294b38` |
+| Primärfarbe / Hauptaktionen | Dunkles Türkis | `#0f766e` |
+| Primärfarbe Hover | Tiefes Türkis | `#115e59` |
 | Sekundärer Text | Gedämpftes Grau | `#72766f` |
-| Salbei-Akzent | Helles Salbei | `#edf3e9` |
-| Heller Markenakzent | Sanftes Limettengrün | `#d8eb9a` |
-| Rahmen | Helles Neutralgrau | `#e4e7e1` |
+| Mint-Akzent | Helles Mint | `#e6f4f1` |
+| Heller Markenakzent | Türkis | `#5eead4` |
+| Rahmen | Helles, kühles Neutralgrau | `#dce7e3` |
 | Erfolgsfläche | Sehr helles Grün | `#f0f7ed` |
 | Warnfläche | Helles Amber | `#fffbeb` |
 | Fehlerfläche | Helles Rot | `#fef2f2` |
@@ -62,7 +62,7 @@ durch ihre Farbe unterscheiden.
 
 ## 5. Komponenten und Interaktionen
 
-- Primäre Aktionen verwenden Waldgrün und eine eindeutige Beschriftung.
+- Primäre Aktionen verwenden dunkles Türkis und eine eindeutige Beschriftung.
 - Sekundäre Aktionen verwenden zurückhaltende Flächen oder Umrandungen.
 - Destruktive Aktionen benötigen eine klare Kennzeichnung und, falls
   unwiderruflich, eine Bestätigung.
@@ -117,7 +117,7 @@ durch ihre Farbe unterscheiden.
 
 Der Login ist die erste Referenz für die visuelle Sprache der Anwendung:
 
-- Heller Hintergrund, zentraler weißer Card-Bereich und waldgrüne
+- Heller Hintergrund, zentraler weißer Card-Bereich und türkise
   Markenfläche auf großen Bildschirmen.
 - Auf Mobilgeräten eine einspaltige, oben beginnende und scrollbar bleibende
   Formularansicht mit kompakter Wortmarke.
