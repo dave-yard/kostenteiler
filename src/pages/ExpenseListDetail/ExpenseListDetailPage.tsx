@@ -24,7 +24,7 @@ export function ExpenseListDetailPage() {
     let isMounted = true
 
     if (groupId)
-      getExpenseLists(groupId, true)
+      getExpenseLists(groupId, "all")
         .then((nextLists) => {
           if (!isMounted) return
           const foundList = nextLists.find((f) => f.id === listId)

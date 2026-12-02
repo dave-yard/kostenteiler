@@ -88,7 +88,7 @@ describe("GroupOverview Navigation", () => {
     expect(await screen.findByRole("button", { name: /Urlaub/ })).toBeTruthy()
   })
 
-  it("toggles the completed-list filter on the group's lists route", async () => {
+  it("toggles the paid-list filter on the group's lists route", async () => {
     const user = userEvent.setup()
     setupMocks()
 
@@ -99,7 +99,7 @@ describe("GroupOverview Navigation", () => {
     await user.click(checkbox)
 
     expect(checkbox.getAttribute("aria-checked")).toBe("true")
-    expect(screen.getByRole("heading", { name: "Alle Listen" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Bezahlte Listen" })).toBeTruthy()
   })
 
   it("platziert den Bereich „Neue Gruppe erstellen“ im Desktop-Modus oben rechts", () => {

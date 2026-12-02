@@ -14,6 +14,8 @@ import {
 import { buildItemNodes, toSettlementItems } from "@/lib/itemHierarchy"
 import { calculateSettlement, type SettlementTransfer } from "@/lib/settlement"
 
+export type ExpenseListFilter = "all" | "excludePaid" | "onlyPaid"
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null
 }
@@ -40,14 +42,16 @@ function readNullableString(row: Record<string, unknown>, key: string) {
 
 export async function getExpenseLists(
   groupId: string,
-  includePaid: boolean
+  filter: ExpenseListFilter
 ): Promise<ExpenseList[]> {
   let query = getSupabaseClient()
     .from("expense_lists")
     .select("id, group_id, name, status, created_at, completed_at, paid_at")
     .eq("group_id", groupId)
 
-  if (!includePaid) {
+  if (filter === "onlyPaid") {
+    query = query.eq("status", "isPaid")
+  } else if (filter === "excludePaid") {
     query = query.neq("status", "isPaid")
   }
 
@@ -229,6 +233,16 @@ export async function markExpenseListPaymentPaid(
     throw new Error("Der neue Zahlungsstatus konnte nicht ermittelt werden.")
   }
   return data
+}
+
+export async function markExpenseListPaid(listId: string): Promise<void> {
+  const { error } = await getSupabaseClient().rpc("mark_expense_list_paid", {
+    p_list_id: listId,
+  })
+
+  if (error) {
+    throw error
+  }
 }
 
 export async function createExpenseList(

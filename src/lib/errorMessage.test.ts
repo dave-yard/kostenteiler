@@ -50,6 +50,10 @@ describe("getActionErrorMessage", () => {
       "The receipt is currently being processed.",
       "Der Bon wird gerade verarbeitet. Bitte warte, bevor du es erneut versuchst.",
     ],
+    [
+      "Only group admins can mark an expense list as paid.",
+      "Nur Gruppen-Admins können eine gesamte Ausgabenliste als bezahlt markieren.",
+    ],
   ])("übersetzt neue Datenbankmeldung %s", (message, expected) => {
     expect(getActionErrorMessage(new Error(message))).toBe(expected)
   })

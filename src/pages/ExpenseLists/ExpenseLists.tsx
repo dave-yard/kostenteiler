@@ -37,6 +37,7 @@ function ExpenseListCard({
   isBusy,
   onOpen,
   onComplete,
+  onMarkPaid,
   onConvert,
 }: {
   list: ExpenseList
@@ -45,6 +46,7 @@ function ExpenseListCard({
   isBusy: boolean
   onOpen: () => void
   onComplete: (e: React.MouseEvent<HTMLButtonElement>) => void
+  onMarkPaid: (e: React.MouseEvent<HTMLButtonElement>) => void
   onConvert?: () => void
 }) {
   return (
@@ -158,6 +160,24 @@ function ExpenseListCard({
             Abschließen
           </Button>
         )}
+        {isAdmin && list.status === "completed" && (
+          <Button
+            className="rounded-xl"
+            disabled={isBusy}
+            onClick={onMarkPaid}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {isBusy ? (
+              <LoaderCircle
+                aria-hidden="true"
+                className="size-4 animate-spin"
+              />
+            ) : null}
+            Als bezahlt markieren
+          </Button>
+        )}
       </div>
     </article>
   )
@@ -181,6 +201,7 @@ export function ExpenseLists({
     getExpenseLists,
     processRecurringLists,
     completeExpenseList,
+    markExpenseListPaid,
     canCloseExpenseLists,
   } = useExpenseLists()
   const [reloadNumber, setReloadNumber] = useState(0)
@@ -239,7 +260,9 @@ export function ExpenseLists({
       : Promise.resolve(null)
 
     syncRecurring
-      .then(() => getExpenseLists(group.id, includePaid))
+      .then(() =>
+        getExpenseLists(group.id, includePaid ? "onlyPaid" : "excludePaid")
+      )
       .then((nextLists) => {
         if (isCurrent) {
           setResult({
@@ -305,6 +328,31 @@ export function ExpenseLists({
     }
   }
 
+  async function handleMarkPaid(list: ExpenseList) {
+    const confirmed = await confirm(
+      `Liste „${list.name}“ vollständig als bezahlt markieren? Alle offenen Erstattungen werden dabei ebenfalls als bezahlt bestätigt.`
+    )
+    if (!confirmed) {
+      return
+    }
+
+    setActionError(null)
+    setCreateSuccess(null)
+    setBusyListId(list.id)
+
+    try {
+      await markExpenseListPaid(list.id)
+      setCreateSuccess(
+        "Die Liste und alle offenen Erstattungen wurden als bezahlt markiert."
+      )
+      setReloadNumber((current) => current + 1)
+    } catch (error) {
+      setActionError(getActionErrorMessage(error))
+    } finally {
+      setBusyListId(null)
+    }
+  }
+
   return (
     <section className="flex min-h-0 flex-1 flex-col border border-border bg-card p-3 shadow-[0_12px_36px_-30px_rgba(32,36,31,0.35)] sm:p-10">
       {confirmDialog}
@@ -359,7 +407,7 @@ export function ExpenseLists({
             Bezahlte anzeigen
           </label>
           <h2 className="min-w-0 flex-1 font-semibold">
-            {includePaid ? "Alle Listen" : "Offene und abgeschlossene Listen"}
+            {includePaid ? "Bezahlte Listen" : "Offene und abgeschlossene Listen"}
           </h2>
           {group.currentUserIsAdmin && !group.archivedAt && (
             <Button
@@ -447,6 +495,10 @@ export function ExpenseLists({
                 e.stopPropagation()
                 void handleStatusChange(list)
               }}
+              onMarkPaid={(e: React.MouseEvent<HTMLButtonElement>) => {
+                e.stopPropagation()
+                void handleMarkPaid(list)
+              }}
               onConvert={() => setConvertingList(list)}
               onOpen={() => onOpenList(list)}
             />
@@ -455,12 +507,12 @@ export function ExpenseLists({
           <div className="rounded-2xl border border-dashed border-border bg-muted px-5 py-10 text-center">
             <p className="font-medium">
               {includePaid
-                ? "Noch keine Listen"
+                ? "Keine bezahlten Listen"
                 : "Keine offenen oder abgeschlossenen Listen"}
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
               {includePaid
-                ? "Für diese Gruppe wurden noch keine Listen erstellt."
+                ? "Für diese Gruppe wurden noch keine Listen als bezahlt markiert."
                 : "Bezahlte Listen kannst du über den Filter einblenden."}
             </p>
           </div>

@@ -52,7 +52,7 @@ export function ExpenseItemTransferDialog({
     }
 
     let isCurrent = true
-    void getExpenseLists(groupId, true)
+    void getExpenseLists(groupId, "all")
       .then((lists) => {
         if (!isCurrent) return
         const availableLists = lists.filter(

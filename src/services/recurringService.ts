@@ -86,7 +86,7 @@ export async function processRecurringExpenseLists(
   groupId: string,
   referenceDate: Date = new Date()
 ): Promise<RecurringProcessingResult> {
-  const allLists = await getExpenseLists(groupId, true)
+  const allLists = await getExpenseLists(groupId, "all")
   const recurringLists = allLists.filter(
     (list) => list.listType === "recurring" && Boolean(list.interval)
   )

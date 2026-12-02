@@ -41,6 +41,7 @@ const paidList: ExpenseList = {
 const getExpenseLists = vi.fn()
 const createExpenseList = vi.fn()
 const completeExpenseList = vi.fn()
+const markExpenseListPaid = vi.fn()
 const canCloseExpenseLists = vi.fn()
 const updateExpenseListType = vi.fn()
 const processRecurringLists = vi.fn().mockResolvedValue({
@@ -55,6 +56,7 @@ afterEach(() => {
   getExpenseLists.mockReset()
   createExpenseList.mockReset()
   completeExpenseList.mockReset()
+  markExpenseListPaid.mockReset()
   canCloseExpenseLists.mockReset()
   updateExpenseListType.mockReset()
   processRecurringLists.mockReset()
@@ -88,6 +90,7 @@ function renderExpenseLists(
     updateExpenseListType,
     processRecurringLists,
     completeExpenseList,
+    markExpenseListPaid,
     canCloseExpenseLists,
   } as never)
 
@@ -102,7 +105,7 @@ describe("ExpenseLists", () => {
     expect(
       await screen.findByRole("heading", { name: "Wocheneinkauf" })
     ).toBeTruthy()
-    expect(getExpenseLists).toHaveBeenCalledWith("group-1", false)
+    expect(getExpenseLists).toHaveBeenCalledWith("group-1", "excludePaid")
     expect(screen.queryByText("Urlaub")).toBeNull()
   })
 
@@ -110,7 +113,7 @@ describe("ExpenseLists", () => {
     const user = userEvent.setup()
     getExpenseLists
       .mockResolvedValueOnce([openList])
-      .mockResolvedValueOnce([openList, paidList])
+      .mockResolvedValueOnce([paidList])
     renderExpenseLists()
 
     await user.click(
@@ -118,8 +121,10 @@ describe("ExpenseLists", () => {
     )
 
     expect(await screen.findByRole("heading", { name: "Urlaub" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Bezahlte Listen" })).toBeTruthy()
+    expect(screen.queryByText("Wocheneinkauf")).toBeNull()
     expect(screen.getByText("Bezahlt", { selector: "span" })).toBeTruthy()
-    expect(getExpenseLists).toHaveBeenLastCalledWith("group-1", true)
+    expect(getExpenseLists).toHaveBeenLastCalledWith("group-1", "onlyPaid")
   })
 
   it("shows a retry action when loading fails", async () => {
@@ -273,7 +278,8 @@ describe("ExpenseLists", () => {
     expect(document.activeElement).toBe(closeButton)
   })
 
-  it("offers no direct paid action for completed or paid lists", async () => {
+  it("allows admins to mark a completed list and its open refunds as paid", async () => {
+    const user = userEvent.setup()
     const completedList: ExpenseList = {
       ...openList,
       id: "list-completed",
@@ -281,10 +287,44 @@ describe("ExpenseLists", () => {
       status: "completed",
       completedAt: "2026-10-26T11:00:00.000Z",
     }
-    getExpenseLists.mockResolvedValue([completedList, paidList])
+    getExpenseLists.mockResolvedValueOnce([completedList, paidList])
+      .mockResolvedValueOnce([])
+    markExpenseListPaid.mockResolvedValue(undefined)
     renderExpenseLists()
 
     await screen.findByRole("heading", { name: "Erledigt" })
+    await user.click(
+      screen.getByRole("button", { name: "Als bezahlt markieren" })
+    )
+    expect(
+      screen.getByText(/Alle offenen Erstattungen werden dabei ebenfalls/)
+    ).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Bestätigen" }))
+
+    expect(markExpenseListPaid).toHaveBeenCalledWith("list-completed")
+    expect((await screen.findByRole("status")).textContent).toContain(
+      "alle offenen Erstattungen"
+    )
+    expect(getExpenseLists).toHaveBeenCalledTimes(2)
+    expect(
+      screen.queryByRole("button", { name: "Als bezahlt markieren" })
+    ).toBeNull()
+  })
+
+  it("does not allow members to mark the whole list as paid", async () => {
+    const completedList: ExpenseList = {
+      ...openList,
+      id: "list-completed",
+      status: "completed",
+      completedAt: "2026-10-26T11:00:00.000Z",
+    }
+    getExpenseLists.mockResolvedValue([completedList])
+    renderExpenseLists(
+      { ...group, currentUserIsAdmin: false },
+      Promise.resolve(true)
+    )
+
+    await screen.findByRole("heading", { name: "Wocheneinkauf" })
     expect(
       screen.queryByRole("button", { name: "Als bezahlt markieren" })
     ).toBeNull()

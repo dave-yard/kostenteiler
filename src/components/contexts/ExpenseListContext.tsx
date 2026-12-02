@@ -36,8 +36,10 @@ import {
   createExpenseList as createExpenseListRecord,
   getExpenseLists as getExpenseListsRecord,
   getExpenseListPayments as getExpenseListPaymentsRecord,
+  markExpenseListPaid as markExpenseListPaidRecord,
   markExpenseListPaymentPaid as markExpenseListPaymentPaidRecord,
   updateExpenseListType as updateExpenseListTypeRecord,
+  type ExpenseListFilter,
   type UpdateExpenseListTypeParams,
 } from "@/services/listService"
 import {
@@ -72,7 +74,7 @@ interface ExpenseListContextValue {
   groupDataRevision: number
   getExpenseLists: (
     groupId: string,
-    includePaid: boolean
+    filter: ExpenseListFilter
   ) => Promise<ExpenseList[]>
   createExpenseList: (
     groupId: string,
@@ -88,6 +90,7 @@ interface ExpenseListContextValue {
     payments?: SettlementTransfer[]
   ) => Promise<void>
   getExpenseListPayments: (listId: string) => Promise<ExpenseListPayment[]>
+  markExpenseListPaid: (listId: string) => Promise<void>
   markExpenseListPaymentPaid: (paymentId: string) => Promise<boolean>
   canCloseExpenseLists: (group: Group) => Promise<boolean>
   getExpenseItems: (listId: string) => Promise<ExpenseItem[]>
@@ -189,8 +192,8 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       : null
 
   const getExpenseLists = useCallback(
-    (groupId: string, includePaid: boolean) =>
-      getExpenseListsRecord(groupId, includePaid),
+    (groupId: string, filter: ExpenseListFilter) =>
+      getExpenseListsRecord(groupId, filter),
     []
   )
 
@@ -219,6 +222,11 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
 
   const getExpenseListPayments = useCallback(
     (listId: string) => getExpenseListPaymentsRecord(listId),
+    []
+  )
+
+  const markExpenseListPaid = useCallback(
+    (listId: string) => markExpenseListPaidRecord(listId),
     []
   )
 
@@ -366,6 +374,7 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       processRecurringLists,
       completeExpenseList,
       getExpenseListPayments,
+      markExpenseListPaid,
       markExpenseListPaymentPaid,
       canCloseExpenseLists,
       getExpenseItems,
@@ -392,6 +401,7 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       processRecurringLists,
       completeExpenseList,
       getExpenseListPayments,
+      markExpenseListPaid,
       markExpenseListPaymentPaid,
       canCloseExpenseLists,
       getExpenseItems,

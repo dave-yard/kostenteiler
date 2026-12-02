@@ -39,7 +39,7 @@
 
 ### 2.2 Listen- und Statusmanagement
 
-- **FR-2.1 (Listen-Filterung):** Jede Gruppe kann diverse Listen enthalten. Standardmäßig (Default) werden beim Öffnen der Gruppe nur offene Listen geladen; erledigte Listen lassen sich über einen Filter einblenden.
+- **FR-2.1 (Listen-Filterung):** Jede Gruppe kann diverse Listen enthalten. Standardmäßig werden beim Öffnen der Gruppe offene und abgeschlossene Listen geladen. Der Filter „Bezahlte anzeigen“ zeigt ausschließlich Listen mit Status `isPaid`.
 - **FR-2.2 (Admin-Rechte für Listen):** Neue Listen dürfen nur Gruppen-Admins erstellen. Ein Kassenabschluss ist standardmäßig Admins vorbehalten; Admins können diese Berechtigung gemäß FR-2.4 an normale Mitglieder vergeben.
 - **FR-2.3 (Listentypen):** Listen müssen beim Erstellen als Typ klassifiziert werden:
   - **Einmalige Listen** (z. B. für spontane Einkäufe oder Urlaube).
@@ -58,9 +58,9 @@ Alle in den funktionalen Anforderungen FR-1 bis FR-5 beschriebenen Funktionen ge
 - Eine Liste hat genau einen Status: `open`, `completed` oder `isPaid`. Der erlaubte Ablauf ist ausschließlich `open` → `completed` → `isPaid`; neu erstellte Listen sind `open`.
 - „Bezahlt“ ist ein Listenstatus und kein separates Ja/Nein-Feld. Eine Liste darf erst als `isPaid` markiert werden, wenn sie den Status `completed` hat.
 - Gruppenmitglieder können die Listen ihrer Gruppe sehen.
-- Offene Listen werden standardmäßig angezeigt. Ein Filter blendet erledigte Listen ein.
+- Offene und abgeschlossene Listen werden standardmäßig angezeigt. Der Filter „Bezahlte anzeigen“ zeigt ausschließlich Listen mit Status `isPaid`.
 - Gruppen-Admins können neue Listen erstellen.
-- Gruppen-Admins sowie Mitglieder mit der Berechtigung `can_close_lists` können Listen als erledigt und anschließend als bezahlt markieren.
+- Gruppen-Admins sowie Mitglieder mit der Berechtigung `can_close_lists` können Listen abschließen. Nur Gruppen-Admins können eine abgeschlossene Liste direkt vollständig als bezahlt markieren; dadurch werden auch alle offenen Erstattungen als bezahlt bestätigt. Mitglieder ohne Admin-Rolle können nur die ihnen zustehenden Erstattungen einzeln bestätigen. Sind alle Erstattungen bestätigt, wechselt die Liste automatisch zu `isPaid`.
 - Erstellungs-, Abschluss- und Bezahlzeitpunkt sowie der jeweils handelnde Nutzer werden zur Liste gespeichert.
 - Einzelpositionen können in offenen Listen angelegt, bearbeitet und gelöscht werden. Dafür gelten die in FR-2.4 beschriebenen Rechte für das jeweilige Anlegen, Bearbeiten und Löschen.
 - Eine normale Einzelposition enthält eine Bezeichnung, einen von null verschiedenen Betrag in ganzen Cent und ein Gruppenmitglied als Zahler. Negative Beträge sind für Überträge möglich. Ausschließlich ein Bon-Kopf mit offenem Verarbeitungsstatus darf vorläufig `amount_cents = 0` haben. Beim Anlegen ist der aktuelle Benutzer vorausgewählt, sofern er Gruppenmitglied ist; die Auswahl kann geändert werden.
@@ -79,8 +79,8 @@ Alle in den funktionalen Anforderungen FR-1 bis FR-5 beschriebenen Funktionen ge
 1. Ein berechtigter Admin kann in einer Gruppe eine benannte Liste erstellen und sie anschließend in der Liste der offenen Listen sehen.
 2. Ein Gruppenmitglied ohne Admin-Rolle kann Listen ansehen, aber keine Liste erstellen.
 3. Nur Admins und Mitglieder mit `can_close_lists` können eine Liste als erledigt markieren.
-4. Erledigte Listen sind zunächst ausgeblendet und nach Aktivierung des Filters sichtbar.
-5. Nur erledigte Listen können von Admins und Mitgliedern mit `can_close_lists` als bezahlt markiert werden.
+4. Abgeschlossene Listen werden standardmäßig angezeigt; vollständig bezahlte Listen sind nur nach Aktivierung des Filters sichtbar.
+5. Nur Gruppen-Admins können eine erledigte Liste direkt vollständig als bezahlt markieren; dabei werden alle offenen Erstattungen ebenfalls als bezahlt markiert. Nicht-Admins können nur Erstattungen bestätigen, deren Empfänger sie sind. Nach der letzten Bestätigung wechselt die Liste automatisch zu `isPaid`.
 6. Nicht-Mitglieder können weder Gruppenlisten lesen noch verändern; Berechtigungen werden auch bei direkten Datenbankaufrufen geprüft.
 7. Admins und Mitglieder mit `can_create_items` können in einer offenen Liste Positionen erfassen; Bezeichnung, Betrag und Zahler werden korrekt gespeichert, der aktuelle Benutzer ist standardmäßig als Zahler ausgewählt.
 8. Admins und Mitglieder mit `can_edit_items` können Bezeichnung, Betrag und Zahler einer Position in einer offenen Liste ändern.
@@ -317,7 +317,7 @@ Rest-Kontrolle: Die Live-Anzeige des Restbetrags stellt sicher, dass die Summe d
 - **FR-5.2 (Wiederkehrende Automatisierung):** Wiederkehrende Listen werden monatlich an einem konfigurierbaren Tag, quartalsweise (alle drei Monate) oder jährlich (alle zwölf Monate) automatisch neu generiert. Quartals- und Jahresintervalle orientieren sich am Startdatum der wiederkehrenden Liste. Fällt ein Stichtag im Zielmonat weg (z. B. der 31. oder bei einem Jahresintervall der 29. Februar), wird die Liste am letzten Kalendertag dieses Monats erzeugt. Eine neue Periode übernimmt die Positionen, Beträge und Aufteilungsschlüssel der letzten Periode als Ausgangswerte; die Inhalte können vor dem Abschluss angepasst werden. Die Abrechnung verwendet dieselbe Nettosaldo- und Zahlungskonsolidierung wie bei einmaligen Listen.
 - **FR-5.3 (Abschluss-Modus für Intervalle):** Für wiederkehrende Listen kann konfiguriert werden, ob ein Zeitraum automatisch oder manuell abgeschlossen wird. Beim automatischen Abschluss werden Nettosalden und Erstattungsvorschläge automatisch berechnet; die tatsächlichen Erstattungen bleiben offen, bis sie gemäß FR-5.4 bestätigt werden. Für den manuellen Kassensturz gelten zusätzlich die in FR-2.4 konfigurierten Mitgliederrechte.
 
-- **FR-5.4 (Erstattungen nach dem Kassensturz):** Die empfangende Person oder ein Gruppen-Admin kann eine vorgeschlagene Erstattungszahlung als bezahlt markieren. Die App führt den Zahlungsstatus jeder Ausgleichszahlung. Sobald alle vorgeschlagenen Erstattungen einer Liste als bezahlt markiert sind, wird die Liste automatisch zusätzlich als vollständig bezahlt gekennzeichnet. Gibt es keine Erstattungszahlungen, wird sie nach dem Kassenabschluss unmittelbar als vollständig bezahlt gekennzeichnet.
+- **FR-5.4 (Erstattungen nach dem Kassensturz):** Die empfangende Person oder ein Gruppen-Admin kann eine vorgeschlagene Erstattungszahlung einzeln als bezahlt markieren. Zusätzlich können Gruppen-Admins eine abgeschlossene Liste direkt vollständig als bezahlt markieren; dabei werden alle offenen Erstattungen als bezahlt bestätigt. Mitglieder ohne Admin-Rolle können keine Gesamtmarkierung ausführen. Die App führt den Zahlungsstatus jeder Ausgleichszahlung. Sobald alle vorgeschlagenen Erstattungen einer Liste als bezahlt markiert sind, wird die Liste automatisch zusätzlich als vollständig bezahlt gekennzeichnet. Gibt es keine Erstattungszahlungen, wird sie nach dem Kassenabschluss unmittelbar als vollständig bezahlt gekennzeichnet.
 
 ---
 

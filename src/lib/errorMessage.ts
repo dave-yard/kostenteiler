@@ -88,6 +88,8 @@ const databaseMessages: Record<string, string> = {
   "The item does not exist.": "Die Position gibt es nicht mehr.",
   "You are not allowed to mark this expense list as paid.":
     "Du darfst diese Ausgabenliste nicht als bezahlt markieren.",
+  "Only group admins can mark an expense list as paid.":
+    "Nur Gruppen-Admins können eine gesamte Ausgabenliste als bezahlt markieren.",
   "Only completed expense lists can be marked as paid.":
     "Nur erledigte Ausgabenlisten können als bezahlt markiert werden.",
   "The expense list is already marked as paid.":

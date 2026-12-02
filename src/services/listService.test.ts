@@ -5,6 +5,7 @@ import {
   createExpenseList,
   getExpenseListPayments,
   getExpenseLists,
+  markExpenseListPaid,
   markExpenseListPaymentPaid,
   updateExpenseListType,
 } from "./listService"
@@ -163,8 +164,18 @@ describe("listService", () => {
     })
   })
 
+  it("marks a completed expense list as fully paid through the admin RPC", async () => {
+    rpc.mockResolvedValue({ data: null, error: null })
+
+    await markExpenseListPaid("list-1")
+
+    expect(rpc).toHaveBeenCalledWith("mark_expense_list_paid", {
+      p_list_id: "list-1",
+    })
+  })
+
   it("loads only open lists by default and maps database fields", async () => {
-    const lists = await getExpenseLists("group-1", false)
+    const lists = await getExpenseLists("group-1", "excludePaid")
 
     expect(query.eq).toHaveBeenNthCalledWith(1, "group_id", "group-1")
     expect(query.neq).toHaveBeenCalledWith("status", "isPaid")
@@ -191,11 +202,19 @@ describe("listService", () => {
     ])
   })
 
-  it("includes paid lists when requested", async () => {
-    await getExpenseLists("group-1", true)
+  it("loads only paid lists when requested", async () => {
+    await getExpenseLists("group-1", "onlyPaid")
+
+    expect(query.eq).toHaveBeenCalledTimes(2)
+    expect(query.eq).toHaveBeenCalledWith("group_id", "group-1")
+    expect(query.eq).toHaveBeenCalledWith("status", "isPaid")
+  })
+
+  it("loads all list statuses when requested", async () => {
+    await getExpenseLists("group-1", "all")
 
     expect(query.eq).toHaveBeenCalledTimes(1)
-    expect(query.eq).toHaveBeenCalledWith("group_id", "group-1")
+    expect(query.neq).not.toHaveBeenCalled()
   })
 
   it("maps the paid state from the status field without a separate boolean", async () => {
@@ -214,7 +233,7 @@ describe("listService", () => {
         }).then(resolve)
     )
 
-    const [list] = await getExpenseLists("group-1", true)
+    const [list] = await getExpenseLists("group-1", "all")
 
     expect(list.status).toBe("isPaid")
     expect(list).not.toHaveProperty("isPaid")
@@ -229,7 +248,7 @@ describe("listService", () => {
         }).then(resolve)
     )
 
-    await expect(getExpenseLists("group-1", false)).rejects.toThrow(
+    await expect(getExpenseLists("group-1", "excludePaid")).rejects.toThrow(
       "Database unavailable"
     )
   })
