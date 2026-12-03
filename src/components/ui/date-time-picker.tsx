@@ -17,6 +17,9 @@ interface DateTimePickerProps {
 }
 
 const weekdays = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+const outerClockRadius = 42
+const innerClockRadius = 23
+const innerClockSelectionThreshold = (outerClockRadius + innerClockRadius) / 100
 const monthFormat = new Intl.DateTimeFormat("de-DE", {
   month: "long",
   year: "numeric",
@@ -83,7 +86,9 @@ export function DateTimePicker({ id, value, onChange }: DateTimePickerProps) {
   const hour = draftDate.getHours()
   const minute = draftDate.getMinutes()
   const clockStep = selectingMinutes ? Math.round(minute / 5) % 12 : hour % 12
-  const clockRadius = !selectingMinutes && hour >= 12 ? 27 : 41
+  const clockAngle = selectingMinutes ? minute * 6 : clockStep * 30
+  const clockRadius =
+    !selectingMinutes && hour >= 12 ? innerClockRadius : outerClockRadius
   const firstWeekday =
     (new Date(visibleMonth.getFullYear(), visibleMonth.getMonth(), 1).getDay() +
       6) %
@@ -144,10 +149,10 @@ export function DateTimePicker({ id, value, onChange }: DateTimePickerProps) {
     const nextDate = new Date(draftDate)
 
     if (selectingMinutes) {
-      nextDate.setMinutes(step * 5)
+      nextDate.setMinutes(Math.round((angle / (Math.PI * 2)) * 60) % 60)
     } else {
       const radius = Math.hypot(x, y) / (bounds.width / 2)
-      nextDate.setHours(step + (radius < 0.34 ? 12 : 0))
+      nextDate.setHours(step + (radius < innerClockSelectionThreshold ? 12 : 0))
       if (finishHourSelection) setSelectingMinutes(true)
     }
 
@@ -440,7 +445,7 @@ export function DateTimePicker({ id, value, onChange }: DateTimePickerProps) {
                   className="absolute top-1/2 left-1/2 w-0.5 origin-top rounded-full bg-brand-primary/70"
                   style={{
                     height: `${clockRadius}%`,
-                    transform: `translateX(-50%) rotate(${180 + clockStep * 30}deg)`,
+                    transform: `translateX(-50%) rotate(${180 + clockAngle}deg)`,
                   }}
                 />
                 {(selectingMinutes
@@ -448,7 +453,10 @@ export function DateTimePicker({ id, value, onChange }: DateTimePickerProps) {
                   : Array.from({ length: 24 }, (_, index) => index)
                 ).map((number) => {
                   const step = selectingMinutes ? number / 5 : number % 12
-                  const radius = !selectingMinutes && number >= 12 ? 27 : 41
+                  const radius =
+                    !selectingMinutes && number >= 12
+                      ? innerClockRadius
+                      : outerClockRadius
                   const isSelected = selectingMinutes
                     ? Math.round(minute / 5) % 12 === step
                     : hour === number

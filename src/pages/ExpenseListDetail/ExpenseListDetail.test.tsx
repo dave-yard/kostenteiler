@@ -1085,17 +1085,17 @@ describe("ExpenseListDetail", () => {
     })
     fireEvent.pointerMove(clockDial, {
       pointerId: 1,
-      clientX: 71,
-      clientY: 205,
+      clientX: 148,
+      clientY: 168,
       buttons: 1,
     })
     expect(
-      screen.getByRole("button", { name: "Stunde 07" }).textContent
-    ).toBe("07")
+      screen.getByRole("button", { name: "Stunde 17" }).textContent
+    ).toBe("17")
     fireEvent.pointerUp(clockDial, {
       pointerId: 1,
-      clientX: 71,
-      clientY: 205,
+      clientX: 148,
+      clientY: 168,
       buttons: 0,
     })
 
@@ -1112,18 +1112,18 @@ describe("ExpenseListDetail", () => {
     })
     fireEvent.pointerMove(clockDial, {
       pointerId: 2,
-      clientX: 71,
-      clientY: 205,
+      clientX: 89,
+      clientY: 216,
       buttons: 1,
     })
     fireEvent.pointerUp(clockDial, {
       pointerId: 2,
-      clientX: 71,
-      clientY: 205,
+      clientX: 89,
+      clientY: 216,
       buttons: 0,
     })
 
-    expect(dateField.textContent).toContain("07:35")
+    expect(dateField.textContent).toContain("17:33")
     expect(
       screen.queryByRole("group", { name: "Minuten auswählen" })
     ).toBeNull()
