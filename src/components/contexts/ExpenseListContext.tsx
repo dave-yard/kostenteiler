@@ -20,6 +20,7 @@ import {
   completeReceiptManually as completeReceiptManuallyRecord,
   completeReceiptWithAiProposal as completeReceiptWithAiProposalRecord,
   retryReceiptProcessing as retryReceiptProcessingRecord,
+  splitExpenseItem as splitExpenseItemRecord,
   transferExpenseItemToList as transferExpenseItemToListRecord,
   updateExpenseItem as updateExpenseItemRecord,
   uploadReceiptForExistingItem as uploadReceiptForExistingItemRecord,
@@ -99,6 +100,7 @@ interface ExpenseListContextValue {
     input: ExpenseItemInput
   ) => Promise<string>
   updateExpenseItem: (itemId: string, input: ExpenseItemInput) => Promise<void>
+  splitExpenseItem: (itemId: string) => Promise<void>
   transferExpenseItemToList: (
     sourceItemId: string,
     target: ExpenseItemTransferTarget
@@ -266,6 +268,11 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
     []
   )
 
+  const splitExpenseItem = useCallback(
+    (itemId: string) => splitExpenseItemRecord(itemId),
+    []
+  )
+
   const transferExpenseItemToList = useCallback(
     (sourceItemId: string, target: ExpenseItemTransferTarget) =>
       transferExpenseItemToListRecord(sourceItemId, target),
@@ -380,6 +387,7 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       getExpenseItems,
       createExpenseItem,
       updateExpenseItem,
+      splitExpenseItem,
       transferExpenseItemToList,
       getExpenseItemTransferPairs,
       uploadAndProcessReceipt,
@@ -407,6 +415,7 @@ export function ExpenseListProvider({ children }: { children: ReactNode }) {
       getExpenseItems,
       createExpenseItem,
       updateExpenseItem,
+      splitExpenseItem,
       transferExpenseItemToList,
       getExpenseItemTransferPairs,
       uploadAndProcessReceipt,

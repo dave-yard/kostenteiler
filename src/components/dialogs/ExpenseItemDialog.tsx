@@ -141,6 +141,7 @@ function splitRuleLabel(rule: ExpenseSplitRule) {
 export interface ExpenseItemDialogProps {
   open: boolean
   onClose: () => void
+  onRefresh: () => void
   onSuccess: (message: string, parentItemId: string | null) => void
   listId: string
   editingItem: ExpenseItem | null
@@ -149,6 +150,7 @@ export interface ExpenseItemDialogProps {
   members: GroupMember[]
   groupDefaultSplitRule: ExpenseSplitRule
   canEditSplits: boolean
+  canSplitItem: boolean
   currentMemberId: string | null
   groupId: string
   isAdmin: boolean
@@ -162,6 +164,7 @@ export interface ExpenseItemDialogProps {
 export function ExpenseItemDialog({
   open,
   onClose,
+  onRefresh,
   onSuccess,
   listId,
   editingItem,
@@ -170,14 +173,19 @@ export function ExpenseItemDialog({
   members,
   groupDefaultSplitRule,
   canEditSplits,
+  canSplitItem,
   currentMemberId,
   groupId,
   isAdmin,
   canTransfer,
   onTransferSuccess,
 }: ExpenseItemDialogProps) {
-  const { createExpenseItem, updateExpenseItem, getExpenseItemSplitRule } =
-    useExpenseLists()
+  const {
+    createExpenseItem,
+    updateExpenseItem,
+    splitExpenseItem,
+    getExpenseItemSplitRule,
+  } = useExpenseLists()
 
   const initialSplitDraft = getSplitDraft(groupDefaultSplitRule, members)
   const [itemName, setItemName] = useState(editingItem?.name ?? "")
@@ -241,6 +249,13 @@ export function ExpenseItemDialog({
           item.parentItemId === editingItem.id && !item.isPayerAllocation
       )
     : false
+  const canSplitCurrentItem = Boolean(
+    canSplitItem &&
+      editingItem &&
+      !editingItem.isReceipt &&
+      !editingItem.isPayerAllocation &&
+      !editingItem.parentItemId
+  )
   const memberNames = useMemo(
     () => new Map(members.map((member) => [member.id, member.displayName])),
     [members]
@@ -482,14 +497,23 @@ export function ExpenseItemDialog({
       return
     }
     const isReceiptHead = !dialogParentId && isReceiptDraft
+    const shouldSplitItem =
+      canSplitCurrentItem && paidByMemberId === splitPayerValue
     if (
       (!isReceiptHead || paidByMemberId !== splitPayerValue) &&
+      !shouldSplitItem &&
       !members.some(
         (member) =>
           member.id === paidByMemberId && member.membershipStatus !== "removed"
       )
     ) {
       setDialogError("Bitte auswählen, wer bezahlt hat.")
+      return
+    }
+    if (shouldSplitItem && !editingItem?.paidByMemberId) {
+      setDialogError(
+        "Für diese Position ist keine gespeicherte zahlende Person vorhanden. Bitte wähle zuerst einen Zahler."
+      )
       return
     }
 
@@ -564,13 +588,15 @@ export function ExpenseItemDialog({
 
     setIsSaving(true)
     setDialogError(null)
+    let itemSavedBeforeSplit = false
     try {
       if (editingItem) {
         await updateExpenseItem(editingItem.id, {
           name,
           amountCents,
-          paidByMemberId:
-            isReceiptHead && paidByMemberId === splitPayerValue
+          paidByMemberId: shouldSplitItem
+            ? editingItem.paidByMemberId
+            : isReceiptHead && paidByMemberId === splitPayerValue
               ? null
               : paidByMemberId,
           splitRule,
@@ -581,6 +607,7 @@ export function ExpenseItemDialog({
             !isReceiptHead || paidByMemberId !== splitPayerValue,
           parentItemId: dialogParentId,
         })
+        itemSavedBeforeSplit = shouldSplitItem
       } else {
         await createExpenseItem(listId, {
           name,
@@ -595,14 +622,27 @@ export function ExpenseItemDialog({
           item_date: itemDateIso,
         })
       }
+      if (shouldSplitItem && editingItem) {
+        await splitExpenseItem(editingItem.id)
+      }
       onSuccess(
-        editingItem
+        shouldSplitItem
+          ? "Die Position wurde aufgeteilt."
+          : editingItem
           ? "Die Position wurde aktualisiert."
           : "Die Position wurde hinzugefügt.",
-        dialogParentId
+        shouldSplitItem ? editingItem?.id ?? null : dialogParentId
       )
     } catch (error) {
-      setDialogError(getActionErrorMessage(error))
+      const message = getActionErrorMessage(error)
+      setDialogError(
+        itemSavedBeforeSplit
+          ? `Die Position wurde gespeichert, konnte aber nicht aufgeteilt werden: ${message}`
+          : message
+      )
+      if (itemSavedBeforeSplit) {
+        onRefresh()
+      }
     } finally {
       setIsSaving(false)
     }
@@ -756,6 +796,9 @@ export function ExpenseItemDialog({
                   value={paidByMemberId}
                   options={[
                     ...(!dialogParentId && isReceiptDraft
+                      ? [{ value: splitPayerValue, label: "Aufgeteilt" }]
+                      : []),
+                    ...(canSplitCurrentItem
                       ? [{ value: splitPayerValue, label: "Aufgeteilt" }]
                       : []),
                     ...members

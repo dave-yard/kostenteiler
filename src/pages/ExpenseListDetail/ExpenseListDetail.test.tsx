@@ -94,6 +94,7 @@ const getItemAccess = vi.fn()
 const completeExpenseList = vi.fn()
 const createExpenseItem = vi.fn()
 const updateExpenseItem = vi.fn()
+const splitExpenseItem = vi.fn()
 const deleteExpenseItem = vi.fn()
 const getReceiptImage = vi.fn()
 const uploadAndProcessReceipt = vi.fn()
@@ -117,6 +118,7 @@ function renderDetail(
     completeExpenseList,
     createExpenseItem,
     updateExpenseItem,
+    splitExpenseItem,
     deleteExpenseItem,
     getReceiptImage,
     uploadAndProcessReceipt,
@@ -134,6 +136,7 @@ function renderDetail(
 
 beforeEach(() => {
   getExpenseItemTransferPairs.mockResolvedValue([])
+  splitExpenseItem.mockResolvedValue(undefined)
   getExpenseLists.mockResolvedValue([])
   transferExpenseItemToList.mockResolvedValue({
     transferId: "transfer-1",
@@ -161,6 +164,7 @@ afterEach(() => {
   completeExpenseList.mockReset()
   createExpenseItem.mockReset()
   updateExpenseItem.mockReset()
+  splitExpenseItem.mockReset()
   deleteExpenseItem.mockReset()
   getReceiptImage.mockReset()
   uploadAndProcessReceipt.mockReset()
@@ -1011,6 +1015,130 @@ describe("ExpenseListDetail", () => {
     expect(getExpenseItems).toHaveBeenCalledTimes(2)
   })
 
+  it("speichert Änderungen vor dem Aufteilen und zeigt die geladene Bon-Struktur", async () => {
+    const user = userEvent.setup()
+    const splitControl: { resolve?: () => void } = {}
+    const receipt = {
+      ...items[0],
+      name: "Brot",
+      amountCents: 1250,
+      paidByMemberId: null,
+      isPayerAllocation: true,
+      isReceipt: true,
+    }
+    const child = {
+      ...items[1],
+      id: "split-child",
+      name: "Unterposition",
+      amountCents: 300,
+      parentItemId: receipt.id,
+    }
+    const childAllocation = {
+      ...items[1],
+      id: "child-allocation",
+      name: "Interner Zahler-Ausgleich",
+      isPayerAllocation: true,
+      amountCents: 100,
+      parentItemId: receipt.id,
+    }
+    const rootAllocation = {
+      ...items[1],
+      id: "root-allocation",
+      name: "Interner Ausgleich",
+      isPayerAllocation: true,
+    }
+    getExpenseItems
+      .mockResolvedValueOnce(items)
+      .mockResolvedValueOnce([receipt, child, childAllocation, rootAllocation])
+    getExpenseItemSplitRule.mockResolvedValue({ mode: "equal" })
+    updateExpenseItem.mockResolvedValue(undefined)
+    splitExpenseItem.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          splitControl.resolve = () => resolve()
+        })
+    )
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await user.click(
+      await screen.findByRole("button", { name: "Position bearbeiten: Socken" })
+    )
+    await user.clear(screen.getByLabelText("Bezeichnung"))
+    await user.type(screen.getByLabelText("Bezeichnung"), "Brot geändert")
+    await user.clear(screen.getByLabelText("Betrag in €"))
+    await user.type(screen.getByLabelText("Betrag in €"), "12,50")
+    const payerSelect = screen.getByRole("combobox", { name: "Bezahlt von" })
+    payerSelect.focus()
+    await user.keyboard("{Enter}")
+    await user.click(await screen.findByRole("option", { name: "Aufgeteilt" }))
+    await user.click(
+      screen.getByRole("button", { name: /Datum und Uhrzeit auswählen:/ })
+    )
+    await user.click(screen.getByRole("button", { name: "4. Januar 2026" }))
+    fireEvent.click(screen.getByRole("button", { name: "12 Uhr" }), {
+      detail: 0,
+    })
+    fireEvent.click(screen.getByRole("button", { name: "35 Minuten" }), {
+      detail: 0,
+    })
+
+    const saveButton = screen.getByRole("button", { name: "Speichern" })
+    await user.click(saveButton)
+
+    await waitFor(() =>
+      expect((saveButton as HTMLButtonElement).disabled).toBe(true)
+    )
+    splitControl.resolve?.()
+    expect(updateExpenseItem).toHaveBeenCalledWith(
+      "i1",
+      expect.objectContaining({
+        name: "Brot geändert",
+        amountCents: 1250,
+        paidByMemberId: "m1",
+        isReceipt: false,
+        parentItemId: null,
+        item_date: new Date(2026, 0, 4, 12, 35).toISOString(),
+      })
+    )
+    expect(splitExpenseItem).toHaveBeenCalledWith("i1")
+    expect(updateExpenseItem.mock.invocationCallOrder[0]).toBeLessThan(
+      splitExpenseItem.mock.invocationCallOrder[0]
+    )
+    expect(await screen.findByText("Unterposition")).toBeTruthy()
+    expect(screen.queryByText("Interner Zahler-Ausgleich")).toBeNull()
+    expect(screen.queryByText("Interner Ausgleich")).toBeNull()
+    expect(getExpenseItems).toHaveBeenCalledTimes(2)
+  })
+
+  it("zeigt einen verständlichen Fehler, wenn der Split-RPC fehlschlägt", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue(items)
+    getExpenseItemSplitRule.mockResolvedValue({ mode: "equal" })
+    updateExpenseItem.mockResolvedValue(undefined)
+    splitExpenseItem.mockRejectedValue(new Error("permission denied"))
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await user.click(
+      await screen.findByRole("button", { name: "Position bearbeiten: Socken" })
+    )
+    const payerSelect = screen.getByRole("combobox", { name: "Bezahlt von" })
+    payerSelect.focus()
+    await user.keyboard("{Enter}")
+    await user.click(await screen.findByRole("option", { name: "Aufgeteilt" }))
+    await user.click(screen.getByRole("button", { name: "Speichern" }))
+
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toContain(
+      "Die Position wurde gespeichert, konnte aber nicht aufgeteilt werden"
+    )
+    expect(updateExpenseItem.mock.invocationCallOrder[0]).toBeLessThan(
+      splitExpenseItem.mock.invocationCallOrder[0]
+    )
+    await waitFor(() => expect(getExpenseItems).toHaveBeenCalledTimes(2))
+  })
+
   it("allows manual time entry from the date and time picker", async () => {
     const user = userEvent.setup()
     getExpenseItems.mockResolvedValue(items)
@@ -1550,10 +1678,7 @@ describe("ExpenseListDetail", () => {
     const conditionerRow = screen.getByText("Nat.SpülungMandel").closest("li")
     expect(breadRow?.textContent).toContain("Bezahlt von Anna")
     expect(conditionerRow?.textContent).toContain("Bezahlt von Ben")
-    expect(screen.getByText("Ausgleich Zahlung 1")).toBeTruthy()
-    expect(
-      screen.getByText("Ausgleich Zahlung 1").closest("li")?.textContent
-    ).toContain("Ausgleich")
+    expect(screen.queryByText("Ausgleich Zahlung 1")).toBeNull()
   })
 
   it("legt einen Bon an und klappt seine Unterpositionen auf", async () => {

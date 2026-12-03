@@ -962,6 +962,16 @@ export async function updateExpenseItem(
   }
 }
 
+export async function splitExpenseItem(itemId: string): Promise<void> {
+  const { error } = await getSupabaseClient().rpc("split_expense_item", {
+    p_item_id: itemId,
+  })
+
+  if (error) {
+    throw error
+  }
+}
+
 export function germanToIsoDateTime(
   germanDateStr?: string | null
 ): string | null {

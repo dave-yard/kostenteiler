@@ -214,6 +214,21 @@ function getSplitHint(
   }
 }
 
+function isGeneratedPayerAllocation(item: ExpenseItem) {
+  return item.isPayerAllocation && !item.isReceipt
+}
+
+function getVisibleItemNodes(nodes: ItemNode[]) {
+  return nodes
+    .filter((node) => !isGeneratedPayerAllocation(node.item))
+    .map((node) => ({
+      ...node,
+      children: node.children.filter(
+        (child) => !isGeneratedPayerAllocation(child)
+      ),
+    }))
+}
+
 interface ItemsResult {
   listId: string
   reloadNumber: number
@@ -416,10 +431,11 @@ export function ExpenseListDetail({
     result?.access?.groupDefaultSplitRule ?? equalSplitRule
 
   const nodes = buildItemNodes(items)
+  const displayNodes = getVisibleItemNodes(nodes)
 
   const sortedNodes = useMemo(() => {
     return getSortedNodes({
-      nodes,
+      nodes: getVisibleItemNodes(nodes),
       sortBy,
       searchQuery,
       memberNames,
@@ -462,9 +478,7 @@ export function ExpenseListDetail({
     const amount = isOpenReceiptItem
       ? "Betrag offen"
       : formatCents(item.amountCents)
-    const isGeneratedAllocation = Boolean(
-      item.isPayerAllocation && !item.isReceipt
-    )
+    const isGeneratedAllocation = isGeneratedPayerAllocation(item)
     const hasOwnComment = Boolean(item.comment?.trim())
     const hasCommentedChildren =
       item.isReceipt && parentsWithCommentedChildren.has(item.id)
@@ -1039,6 +1053,7 @@ export function ExpenseListDetail({
           <ExpenseItemDialog
             open
             onClose={closeDialog}
+            onRefresh={() => setReloadNumber((current) => current + 1)}
             onSuccess={handleDialogSuccess}
             listId={list.id}
             editingItem={editingItem}
@@ -1047,6 +1062,7 @@ export function ExpenseListDetail({
             members={members}
             groupDefaultSplitRule={groupDefaultSplitRule}
             canEditSplits={canEditSplits}
+            canSplitItem={canEditItems}
             currentMemberId={result?.access?.currentMemberId ?? null}
             groupId={group.id}
             isAdmin={group.currentUserIsAdmin && !group.archivedAt}
@@ -1118,7 +1134,7 @@ export function ExpenseListDetail({
                 Erneut versuchen
               </Button>
             </div>
-          ) : items.length > 0 ? (
+          ) : displayNodes.length > 0 ? (
             <ul className="divide-y divide-border">
               {sortedNodes.map((node) => {
                 const { item } = node

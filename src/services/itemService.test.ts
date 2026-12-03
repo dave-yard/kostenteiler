@@ -15,6 +15,7 @@ import {
   getReceiptImage,
   germanToIsoDateTime,
   retryReceiptProcessing,
+  splitExpenseItem,
   uploadAndProcessReceipt,
   uploadReceiptForExistingItem,
   transferExpenseItemToList,
@@ -190,6 +191,22 @@ describe("itemService", () => {
     await expect(
       transferExpenseItemToList("source-1", { targetListId: "target-list" })
     ).rejects.toThrow("gültigen Positions-IDs")
+  })
+
+  it("splits an expense item through the database RPC", async () => {
+    rpc.mockResolvedValue({ data: undefined, error: null })
+
+    await expect(splitExpenseItem("item-1")).resolves.toBeUndefined()
+    expect(rpc).toHaveBeenCalledWith("split_expense_item", {
+      p_item_id: "item-1",
+    })
+  })
+
+  it("surfaces errors from the split expense item RPC", async () => {
+    const error = new Error("split failed")
+    rpc.mockResolvedValue({ data: null, error })
+
+    await expect(splitExpenseItem("item-1")).rejects.toBe(error)
   })
 
   it("reads items of a list and maps them to camelCase", async () => {
