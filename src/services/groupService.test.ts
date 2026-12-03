@@ -43,6 +43,22 @@ const auth = {
   updateUser: vi.fn(),
 }
 
+function memberRows(statuses: string[]) {
+  return statuses.map((membership_status, index) => ({
+    member_id: `member-${index + 1}`,
+    member_user_id: null,
+    display_name: `Mitglied ${index + 1}`,
+    member_email: null,
+    member_role: "member",
+    membership_status,
+    can_create_items: false,
+    can_edit_items: false,
+    can_delete_items: false,
+    can_edit_splits: false,
+    can_close_lists: false,
+  }))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   query.select.mockReturnValue(query)
@@ -185,6 +201,14 @@ describe("groupService", () => {
         ],
         error: null,
       })
+      .mockResolvedValueOnce({
+        data: memberRows(["active", "legacy"]),
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: memberRows(["active", "legacy"]),
+        error: null,
+      })
 
     await expect(getMyGroups()).resolves.toEqual([
       {
@@ -207,6 +231,45 @@ describe("groupService", () => {
     expect(rpc).toHaveBeenNthCalledWith(1, "link_pending_group_members")
     expect(rpc).toHaveBeenNthCalledWith(2, "get_my_groups")
     expect(rpc).toHaveBeenNthCalledWith(3, "get_my_archived_groups")
+    expect(rpc).toHaveBeenNthCalledWith(4, "get_group_members", {
+      p_group_id: "active-group",
+    })
+    expect(rpc).toHaveBeenNthCalledWith(5, "get_group_members", {
+      p_group_id: "archived-group",
+    })
+  })
+
+  it("counts active and legacy members but excludes removed member records", async () => {
+    rpc
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({
+        data: [
+          {
+            group_id: "group-1",
+            group_name: "Test",
+            sort_nr: 0,
+            member_count: 4,
+            current_user_is_admin: true,
+          },
+        ],
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: [], error: null })
+      .mockResolvedValueOnce({
+        data: memberRows(["active", "active", "legacy", "removed"]),
+        error: null,
+      })
+
+    await expect(getMyGroups()).resolves.toEqual([
+      {
+        id: "group-1",
+        name: "Test",
+        sortNr: 0,
+        memberCount: 3,
+        currentUserIsAdmin: true,
+        archivedAt: null,
+      },
+    ])
   })
 
   it("archives a group through the authorization-checked database function", async () => {
@@ -324,9 +387,7 @@ describe("groupService", () => {
     await expect(getGroupInvitation("token-1")).rejects.toThrow(
       "Einladung konnte nicht geladen"
     )
-    await expect(acceptGroupInvitation("token-1")).rejects.toThrow(
-      "Gruppen-ID"
-    )
+    await expect(acceptGroupInvitation("token-1")).rejects.toThrow("Gruppen-ID")
     await expect(createGroup("WG")).rejects.toThrow("ID fehlt")
   })
 

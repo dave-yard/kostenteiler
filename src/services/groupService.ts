@@ -81,28 +81,26 @@ export async function getMyGroups(): Promise<Group[]> {
     ])
   )
 
-  return readRows(data).map((row) => {
-    const groupId = readString(row, "group_id")
-    const memberCount = row.member_count
-    const role = row.current_user_is_admin
-    const sortNr = row.sort_nr
-    if (
-      typeof memberCount !== "number" ||
-      typeof role !== "boolean" ||
-      typeof sortNr !== "number"
-    ) {
-      throw new Error("Supabase hat ungültige Gruppendaten geliefert.")
-    }
+  return Promise.all(
+    readRows(data).map(async (row) => {
+      const groupId = readString(row, "group_id")
+      const role = row.current_user_is_admin
+      const sortNr = row.sort_nr
+      if (typeof role !== "boolean" || typeof sortNr !== "number") {
+        throw new Error("Supabase hat ungültige Gruppendaten geliefert.")
+      }
+      const members = await getGroupMembers(groupId)
 
-    return {
-      id: groupId,
-      name: readString(row, "group_name"),
-      sortNr,
-      memberCount,
-      currentUserIsAdmin: role,
-      archivedAt: archivedAtByGroupId.get(groupId) ?? null,
-    }
-  })
+      return {
+        id: groupId,
+        name: readString(row, "group_name"),
+        sortNr,
+        memberCount: members.length,
+        currentUserIsAdmin: role,
+        archivedAt: archivedAtByGroupId.get(groupId) ?? null,
+      }
+    })
+  )
 }
 
 export async function saveMyGroupOrder(groupIds: string[]) {
