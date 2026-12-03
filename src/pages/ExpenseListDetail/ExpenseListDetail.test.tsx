@@ -969,6 +969,24 @@ describe("ExpenseListDetail", () => {
     expect(
       screen.getByRole("combobox", { name: "Bezahlt von" }).textContent
     ).toContain("Anna")
+    await user.click(
+      screen.getByRole("button", { name: /Datum und Uhrzeit auswählen:/ })
+    )
+    await user.click(screen.getByRole("button", { name: "4. Januar 2026" }))
+    fireEvent.click(screen.getByRole("button", { name: "12 Uhr" }), {
+      detail: 0,
+    })
+    fireEvent.click(screen.getByRole("button", { name: "35 Minuten" }), {
+      detail: 0,
+    })
+    expect(
+      (screen.getByLabelText("Bezeichnung") as HTMLInputElement).dataset
+        .rfignore
+    ).toBe("true")
+    expect(
+      (screen.getByLabelText("Kommentar") as HTMLTextAreaElement).dataset
+        .rfignore
+    ).toBe("true")
 
     await user.clear(screen.getByLabelText("Bezeichnung"))
     await user.type(screen.getByLabelText("Bezeichnung"), "Brot")
@@ -983,7 +1001,7 @@ describe("ExpenseListDetail", () => {
       splitRule: { mode: "equal" },
       isReceipt: false,
       parentItemId: null,
-      item_date: "2026-01-03T00:00:00.000Z",
+      item_date: new Date(2026, 0, 4, 12, 35).toISOString(),
       comment: "",
       syncChildrenPaidBy: true,
     })
@@ -991,6 +1009,148 @@ describe("ExpenseListDetail", () => {
       await screen.findByText("Die Position wurde aktualisiert.")
     ).toBeTruthy()
     expect(getExpenseItems).toHaveBeenCalledTimes(2)
+  })
+
+  it("allows manual time entry from the date and time picker", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue(items)
+    getExpenseItemSplitRule.mockResolvedValue({ mode: "equal" })
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await user.click(
+      await screen.findByRole("button", { name: "Position bearbeiten: Socken" })
+    )
+
+    await user.click(
+      screen.getByRole("button", { name: /Datum und Uhrzeit auswählen:/ })
+    )
+    await user.click(screen.getByRole("button", { name: "4. Januar 2026" }))
+    await user.click(
+      screen.getByRole("button", { name: "Uhrzeit per Tastatur eingeben" })
+    )
+    await user.clear(screen.getByLabelText("Stunde"))
+    await user.type(screen.getByLabelText("Stunde"), "12")
+    await user.clear(screen.getByLabelText("Minute"))
+    await user.type(screen.getByLabelText("Minute"), "34")
+    await user.click(screen.getByRole("button", { name: "Übernehmen" }))
+    expect(
+      screen.getByRole("button", { name: /Datum und Uhrzeit auswählen:/ })
+        .textContent
+    ).toContain("04.01.2026 12:34")
+    await user.click(screen.getByRole("button", { name: "Speichern" }))
+
+    expect(updateExpenseItem).toHaveBeenCalledWith(
+      "i1",
+      expect.objectContaining({
+        item_date: new Date(2026, 0, 4, 12, 34).toISOString(),
+      })
+    )
+  })
+
+  it("commits the chosen time when releasing the minute dial", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue(items)
+    getExpenseItemSplitRule.mockResolvedValue({ mode: "equal" })
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await user.click(
+      await screen.findByRole("button", { name: "Position bearbeiten: Socken" })
+    )
+    const dateField = screen.getByRole("button", {
+      name: /Datum und Uhrzeit auswählen:/,
+    })
+    const initialValue = dateField.textContent
+
+    await user.click(dateField)
+    const clockDial = screen.getByRole("group", { name: "Stunden auswählen" })
+    vi.spyOn(clockDial, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      width: 240,
+      height: 240,
+      top: 0,
+      right: 240,
+      bottom: 240,
+      left: 0,
+      toJSON: () => ({}),
+    })
+
+    fireEvent.pointerDown(clockDial, {
+      pointerId: 1,
+      clientX: 120,
+      clientY: 120,
+      buttons: 1,
+    })
+    fireEvent.pointerMove(clockDial, {
+      pointerId: 1,
+      clientX: 71,
+      clientY: 205,
+      buttons: 1,
+    })
+    expect(
+      screen.getByRole("button", { name: "Stunde 07" }).textContent
+    ).toBe("07")
+    fireEvent.pointerUp(clockDial, {
+      pointerId: 1,
+      clientX: 71,
+      clientY: 205,
+      buttons: 0,
+    })
+
+    expect(
+      screen.getByRole("group", { name: "Minuten auswählen" })
+    ).toBeTruthy()
+    expect(dateField.textContent).toBe(initialValue)
+
+    fireEvent.pointerDown(clockDial, {
+      pointerId: 2,
+      clientX: 120,
+      clientY: 120,
+      buttons: 1,
+    })
+    fireEvent.pointerMove(clockDial, {
+      pointerId: 2,
+      clientX: 71,
+      clientY: 205,
+      buttons: 1,
+    })
+    fireEvent.pointerUp(clockDial, {
+      pointerId: 2,
+      clientX: 71,
+      clientY: 205,
+      buttons: 0,
+    })
+
+    expect(dateField.textContent).toContain("07:35")
+    expect(
+      screen.queryByRole("group", { name: "Minuten auswählen" })
+    ).toBeNull()
+  })
+
+  it("applies a selected date without changing the existing time", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue(items)
+    getExpenseItemSplitRule.mockResolvedValue({ mode: "equal" })
+    mockAccess()
+    renderDetail(vi.fn(), { ...list, status: "open", completedAt: null })
+
+    await user.click(
+      await screen.findByRole("button", { name: "Position bearbeiten: Socken" })
+    )
+    const dateField = screen.getByRole("button", {
+      name: /Datum und Uhrzeit auswählen:/,
+    })
+    const originalTime = dateField.textContent?.match(/\d{2}:\d{2}$/)?.[0]
+    expect(originalTime).toBeTruthy()
+
+    await user.click(dateField)
+    await user.click(screen.getByRole("button", { name: "4. Januar 2026" }))
+    expect(dateField.textContent).not.toContain("04.01.2026")
+    await user.click(screen.getByRole("button", { name: "Übernehmen" }))
+
+    expect(dateField.textContent).toContain(`04.01.2026 ${originalTime}`)
   })
 
   it("zeigt einen Speicherfehler oberhalb des scrollbaren Dialoginhalts", async () => {

@@ -11,6 +11,7 @@ import { useExpenseLists } from "@/components/contexts/ExpenseListContext"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { DateTimePicker } from "@/components/ui/date-time-picker"
 import { SelectField } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -135,33 +136,6 @@ function splitRuleLabel(rule: ExpenseSplitRule) {
     case "fixed":
       return "Fester Betrag"
   }
-}
-
-const formatGermanDateTimeInput = (value: string) => {
-  const numbers = value.replace(/\D/g, "").slice(0, 12)
-
-  const day = numbers.slice(0, 2)
-  const month = numbers.slice(2, 4)
-  const year = numbers.slice(4, 8)
-  const hour = numbers.slice(8, 10)
-  const minute = numbers.slice(10, 12)
-
-  let result = day
-
-  if (month.length > 0) {
-    result += `.${month}`
-  }
-  if (year.length > 0) {
-    result += `.${year}`
-  }
-  if (hour.length > 0) {
-    result += ` ${hour}`
-  }
-  if (minute.length > 0) {
-    result += `:${minute}`
-  }
-
-  return result
 }
 
 export interface ExpenseItemDialogProps {
@@ -300,11 +274,6 @@ export function ExpenseItemDialog({
     } else {
       setSplitInputs({})
     }
-  }
-
-  function handlePositionDateChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const formatted = formatGermanDateTimeInput(e.target.value)
-    setItemDateText(formatted)
   }
 
   function handleItemTypeChange(value: "single" | "receipt") {
@@ -690,7 +659,7 @@ export function ExpenseItemDialog({
               </label>
               <Input
                 autoComplete="one-time-code"
-                data-roboform-disable="true"
+                data-rfignore="true"
                 autoFocus
                 className="h-11 rounded-xl border-border bg-card px-4 text-sm"
                 id="item-name"
@@ -705,6 +674,8 @@ export function ExpenseItemDialog({
                   Kommentar
                 </label>
                 <Textarea
+                  autoComplete="off"
+                  data-rfignore="true"
                   id="item-comment"
                   onChange={(event) => setComment(event.target.value)}
                   placeholder="Kommentar zur Position"
@@ -720,7 +691,7 @@ export function ExpenseItemDialog({
                 </label>
                 <Input
                   autoComplete="one-time-code"
-                  data-roboform-disable="true"
+                  data-rfignore="true"
                   className="h-11 rounded-xl border-border bg-card px-4 text-sm"
                   id="item-amount"
                   inputMode="decimal"
@@ -732,15 +703,11 @@ export function ExpenseItemDialog({
               {!dialogParentId && (
                 <div className="flex-1 space-y-1.5">
                   <label className="text-sm font-medium" htmlFor="item-date">
-                    Datum
+                    Datum und Uhrzeit
                   </label>
-                  <Input
-                    className="h-11 rounded-xl border-border bg-card px-4 text-sm"
+                  <DateTimePicker
                     id="item-date"
-                    onChange={handlePositionDateChange}
-                    type="text"
-                    inputMode="numeric"
-                    placeholder="TT.MM.JJJJ"
+                    onChange={setItemDateText}
                     value={itemDateText}
                   />
                 </div>
@@ -923,6 +890,8 @@ export function ExpenseItemDialog({
                           </label>
                           <div className="flex w-36 shrink-0 items-center gap-2">
                             <Input
+                              autoComplete="off"
+                              data-rfignore="true"
                               className="h-10 rounded-xl border-border px-3 text-right text-sm"
                               id={`split-${member.id}`}
                               inputMode="decimal"
