@@ -26,4 +26,10 @@ dist-ssr
 *.sln
 *.sw?
 *.sql
-!supabase/migrations/*.sql
+
+docs/database-schema.md
+docs/ERD.md
+src/types/database.types.ts
+supabase/functions/attach-receipt/index.ts
+supabase/functions/get-receipt-image/index.ts
+supabase/functions/process-receipt/index.ts
