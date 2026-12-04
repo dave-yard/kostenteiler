@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   ReceiptText,
+  SearchX,
   Trash2,
   X,
   Camera,
@@ -1132,6 +1133,28 @@ export function ExpenseListDetail({
                 variant="outline"
               >
                 Erneut versuchen
+              </Button>
+            </div>
+          ) : displayNodes.length > 0 && searchQuery.trim() && sortedNodes.length === 0 ? (
+            <div
+              className="rounded-2xl border border-dashed border-border bg-muted px-5 py-10 text-center"
+              role="status"
+            >
+              <SearchX
+                aria-hidden="true"
+                className="mx-auto mb-3 size-7 text-brand-text"
+              />
+              <h2 className="font-semibold">Keine Positionen gefunden</h2>
+              <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-muted-foreground">
+                Für „{searchQuery.trim()}“ gibt es keine passende Position.
+              </p>
+              <Button
+                className="mt-4 rounded-xl"
+                onClick={() => setSearchQuery("")}
+                type="button"
+                variant="outline"
+              >
+                Suche löschen
               </Button>
             </div>
           ) : displayNodes.length > 0 ? (

@@ -525,6 +525,31 @@ describe("ExpenseListDetail", () => {
     expect(screen.getByText("Pizza")).toBeTruthy()
   })
 
+  it("zeigt einen eigenen Leerzustand ohne Suchtreffer", async () => {
+    const user = userEvent.setup()
+    getExpenseItems.mockResolvedValue(items)
+    mockAccess()
+    renderDetail()
+
+    const search = await screen.findByRole("textbox", {
+      name: "Positionen durchsuchen",
+    })
+    await user.type(search, "nicht vorhanden")
+
+    expect(
+      screen.getByRole("heading", { name: "Keine Positionen gefunden" })
+    ).toBeTruthy()
+    expect(
+      screen.getByText("Für „nicht vorhanden“ gibt es keine passende Position.")
+    ).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Suche löschen" }))
+
+    expect((search as HTMLInputElement).value).toBe("")
+    expect(screen.getByText("Socken")).toBeTruthy()
+    expect(screen.getByText("Pizza")).toBeTruthy()
+  })
+
   it("bietet PDF-Ausgaben nach Datum und alphabetischer Sortierung an", async () => {
     const user = userEvent.setup()
     getExpenseItems.mockResolvedValue(items)
